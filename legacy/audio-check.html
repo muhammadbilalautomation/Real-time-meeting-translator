@@ -1,0 +1,23 @@
+<!doctype html><html lang="ur" dir="rtl"><meta charset="utf-8"><title>مائیک اور ہیڈفون کی جانچ</title>
+<style>body{font:22px/1.9 "Segoe UI",sans-serif;background:#f7f5ef;color:#163a39;max-width:590px;margin:12vh auto;padding:20px}button{font:inherit;background:#07685e;color:white;border:0;padding:6px 20px;border-radius:8px;cursor:pointer}audio{display:block;margin-top:18px;width:100%}</style>
+<h1>مائیک اور ہیڈفون کی جانچ</h1><p>ہیڈفون پہنیں، بٹن دبائیں اور کہیں «میری آواز صاف آ رہی ہے»۔ پانچ سیکنڈ بعد ریکارڈنگ سنیں۔ آواز اسی صفحے پر رہتی ہے۔</p>
+<button id="start">جانچ شروع کریں</button><p id="state" role="status"></p><audio controls id="player" hidden></audio>
+<script>
+const button=document.querySelector('#start'), statusText=document.querySelector('#state'), player=document.querySelector('#player');
+button.onclick=async()=>{
+ button.disabled=true;
+ let stream;
+ try{
+  stream=await navigator.mediaDevices.getUserMedia({audio:true});
+  const recorder=new MediaRecorder(stream), chunks=[];
+  recorder.ondataavailable=e=>chunks.push(e.data);
+  recorder.onstop=()=>{
+   stream.getTracks().forEach(track=>track.stop());
+   if(player.src) URL.revokeObjectURL(player.src);
+   player.src=URL.createObjectURL(new Blob(chunks,{type:recorder.mimeType}));
+   player.hidden=false; statusText.textContent='پلے دبائیں اور اپنی آواز سنیں۔';button.disabled=false;
+  };
+  recorder.start(); statusText.textContent='اب بولیں۔';setTimeout(()=>{if(recorder.state==='recording')recorder.stop()},5000);
+ }catch(error){stream?.getTracks().forEach(track=>track.stop());statusText.textContent='مائیک شروع نہیں ہوا۔ براؤزر کی اجازت اور ونڈوز کی مائیک سیٹنگ دیکھیں۔';button.disabled=false}
+};
+</script></html>

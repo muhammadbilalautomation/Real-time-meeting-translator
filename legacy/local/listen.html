@@ -1,0 +1,61 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><title>Local Meeting Translator</title>
+<style>*{box-sizing:border-box}body{margin:10vh auto;max-width:660px;padding:24px;background:#f6f4ee;color:#193e3b;font:18px/1.5 "Segoe UI",sans-serif}h1{font-size:40px;margin:0}button{padding:12px 24px;background:#145e54;color:white;font:inherit;border:0;border-radius:8px;cursor:pointer}button:disabled{opacity:.45}output{display:block;background:white;border-radius:10px;padding:18px;min-height:90px}small{display:block;margin:14px 0}</style>
+<h1>Urdu to English</h1><p>Wear headphones. Speak Urdu and hear the English translation on this computer.</p>
+<button id="start">Start microphone</button> <button id="stop" disabled>Stop</button>
+<small id="state" role="status">Ready · Local translation</small><h2>English translation</h2><output id="words"></output>
+<script>
+const el=id=>document.getElementById(id);
+let session=0,stream,ctx,node,source;
+function stop(message){
+ ++session; if(node){node.onaudioprocess=null;node.disconnect();node=null}
+ source?.disconnect();source=null;stream?.getTracks().forEach(t=>t.stop());stream=null;
+ ctx?.close();ctx=null;speechSynthesis.cancel();el('stop').disabled=true;el('start').disabled=false;el('state').textContent=message;
+}
+el('stop').onclick=()=>stop('Stopped');
+speechSynthesis.getVoices();
+el('start').onclick=async()=>{
+ let id=++session;
+ el('start').disabled=true;el('words').textContent='';
+ try{
+ const voice=speechSynthesis.getVoices().find(v=>v.localService && /^en/i.test(v.lang));
+ if(!voice)throw Error('No local English voice is available. Check Windows speech settings.');
+ stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true}});
+ ctx=new AudioContext({sampleRate:16000});await ctx.resume();
+ source=ctx.createMediaStreamSource(stream);node=ctx.createScriptProcessor(512,1,1);
+ let frames=[],length=0,quiet=0,pending=0,chain=Promise.resolve();
+ function submit(){
+ const pcm=new Int16Array(length);let offset=0;
+ for(const frame of frames){for(const x of frame)pcm[offset++]=Math.max(-32768,Math.min(32767,x*32768))}
+ frames=[];length=0;quiet=0;pending++;
+ 
+ chain=chain.then(async()=>{
+ if(id!==session)return;
+ const r=await fetch('/translate',{method:'POST',body:pcm});if(!r.ok)throw Error('Translation failed.');
+ const text=await r.json();if(id!==session)return;
+  pending--;
+ if(text){
+   const line=document.createElement('div');
+   line.textContent=text;
+   el('words').append(line);
+   const u=new SpeechSynthesisUtterance(text);
+   u.voice=voice;
+   u.onstart=()=>{if(id===session)line.title='English playback started'};
+   u.onerror=e=>{if(id===session && !['interrupted','canceled'].includes(e.error))line.append(' (Playback unavailable)')};
+   speechSynthesis.speak(u);
+ }
+ el('state').textContent=pending?'Translating · '+pending+' waiting':'Listening';
+ }).catch(e=>{if(id===session)stop(e.message)});
+ }
+ node.onaudioprocess=e=>{
+ const input=e.inputBuffer.getChannelData(0);
+ let energy=0;for(const x of input)energy+=x*x;
+ const silent=Math.sqrt(energy/input.length)<0.008;
+ if(!length && silent)return;
+ frames.push(input.slice());length+=input.length;quiet=silent?quiet+input.length:0;
+ if(length >= (pending > 1 ? 80000 : 48000) || (length >= 8000 && quiet >= 3200)){el('state').textContent='Translating';submit()}
+ };
+ source.connect(node);node.connect(ctx.destination);el('stop').disabled=false;el('state').textContent='Listening';
+ }catch(e){stop(e.message)}
+};
+</script></html>
+

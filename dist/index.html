@@ -1,0 +1,8 @@
+<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Relay · Meeting translator</title><link rel="stylesheet" href="style.css"><body>
+<header><b class="brand"><i aria-hidden="true">≋</i> Relay</b><button id="settings" data-t="settings"></button></header>
+<main><div class="intro"><div><p class="eyebrow" data-t="studio"></p><h1 data-t="title"></h1></div><button class="primary" id="start" data-t="start"></button></div>
+<div class="routes"><article><span class="tag" data-t="out"></span><h2 data-t="ue"></h2><p data-t="outDesc"></p><meter id="outMeter" min="0" max="0.12" value="0"></meter></article><article><span class="tag" data-t="incoming"></span><h2 data-t="eu"></h2><p data-t="inDesc"></p><meter id="inMeter" min="0" max="0.12" value="0"></meter></article></div>
+<section><div class="bar"><h2 data-t="transcript"></h2><button id="mute" disabled data-t="mute"></button></div><div id="status" role="status"></div><ol id="lines" aria-live="polite"></ol></section>
+<details><summary data-t="routing"></summary><p data-t="meet"></p><p data-t="zoom"></p><p data-t="cables"></p></details>
+<dialog><form method="dialog"><div class="bar"><h2 data-t="settings"></h2><button aria-label="Close">×</button></div></form><label><span data-t="interface"></span><select id="language"><option value="en">English</option><option value="ur">اردو</option></select></label><button id="devices" data-t="devices"></button><div id="selectors"></div><p data-t="bridge"></p></dialog>
+</main><script type="module" src="app.js"></script></body></html>
