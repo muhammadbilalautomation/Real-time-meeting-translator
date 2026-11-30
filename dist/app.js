@@ -18,6 +18,7 @@ function selectors(){
  for(const role of roles){
   const label=document.createElement('label'),select=document.createElement('select');
   label.textContent=t(role);select.id=role;select.add(new Option(t('choose'),''));
+  if(role==='meeting' && navigator.mediaDevices?.getDisplayMedia)select.add(new Option(t('tabAudio'),'tab-audio'));
   for(const device of inventory.filter(d=>d.kind===(['mic','meeting'].includes(role)?'audioinput':'audiooutput') && !['default','communications'].includes(d.deviceId))){
    select.add(new Option(device.label||device.kind,device.deviceId));
   }
@@ -34,9 +35,9 @@ async function refresh(){
 }
 by('devices').onclick=refresh;
 function finish(key='idle'){
- const old=session;session=null;old?.abort.abort();
+ const old=session;session=null;old?.abort.abort();old?.tab?.getTracks().forEach(track=>track.stop());
  for(const c of old?.channels||[]){
-  c.stream?.getTracks().forEach(t=>t.stop());c.ctx?.close().catch(()=>{});c.player.pause();c.player.removeAttribute('src');c.player.load();if(c.url)URL.revokeObjectURL(c.url);
+  c.done?.();c.stream?.getTracks().forEach(t=>t.stop());c.ctx?.close().catch(()=>{});c.player.pause();c.player.removeAttribute('src');c.player.load();if(c.url)URL.revokeObjectURL(c.url);
  }
  by('inMeter').value=by('outMeter').value=0;muted=false;by('mute').disabled=true;state(key);render();
 }
@@ -45,7 +46,7 @@ async function channel(s,direction,input,output){
  const c={player:new Audio(),generation:0,frames:[],size:0,quiet:0};
  s.channels.push(c);let queued=0,chain=Promise.resolve();
  await c.player.setSinkId(output);
- const stream=await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:input},echoCancellation:outgoing}});
+ const stream=input==='tab-audio'?s.tab:await navigator.mediaDevices.getUserMedia({audio:{deviceId:{exact:input},echoCancellation:outgoing}});
  if(session!==s){stream.getTracks().forEach(t=>t.stop());return}
  c.stream=stream;stream.getAudioTracks()[0].onended=()=>{if(session===s)finish('changed')};
  c.ctx=new AudioContext({sampleRate:16000});await c.ctx.resume();
@@ -85,6 +86,14 @@ by('start').onclick=async()=>{
  if(!mic||!client||!meeting||!phones){state('setup');dialog.showModal();return}
  if(mic===meeting||client===phones){state('distinct');return}
  const s={channels:[],abort:new AbortController()};session=s;render();state('loading');
+ try{
+  if(meeting==='tab-audio'){
+   const shared=await navigator.mediaDevices.getDisplayMedia({video:{displaySurface:'browser'},audio:true,selfBrowserSurface:'exclude',systemAudio:'exclude'});
+   const valid=shared.getVideoTracks()[0]?.getSettings().displaySurface==='browser' && shared.getAudioTracks().length>0;
+   if(!valid || session!==s){shared.getTracks().forEach(track=>track.stop());if(session===s)finish('tabRequired');return}
+   s.tab=shared;
+  }
+ }catch{if(session===s)finish('tabRequired');return}
  try{
   const r=await fetch(base+'/health',{signal:AbortSignal.any([s.abort.signal,AbortSignal.timeout(4000)])});if(!r.ok || !(await r.json()).ready)throw Error();
  }catch{if(session===s)finish('offline');return}

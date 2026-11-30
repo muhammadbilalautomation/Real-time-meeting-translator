@@ -1,7 +1,5 @@
 """Loopback-only speech bridge. Only the local studio and its private hosted origin can use it."""
 import base64
-import functools
-import io
 import json
 import os
 from pathlib import Path
@@ -19,6 +17,9 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCAL = "http://127.0.0.1:18746"
 ALLOWED = {LOCAL, "https://bilal-meeting-translator.trusteesbotswana7.chatgpt.site"}
 espeak = os.environ.get("ESPEAK_PATH") or shutil.which("espeak-ng")
+if not espeak:
+    candidate = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "eSpeak NG" / "espeak-ng.exe"
+    espeak = str(candidate) if candidate.is_file() else None
 if not espeak:
     raise SystemExit("Install eSpeak NG with Urdu voice or set ESPEAK_PATH.")
 voice_test = subprocess.run([espeak, "--voices=ur"], capture_output=True, text=True, check=True)
