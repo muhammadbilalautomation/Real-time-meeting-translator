@@ -4,7 +4,11 @@ if (!(Test-Path '.venv/Scripts/python.exe')) {
     python -m venv .venv
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
-& .venv/Scripts/python.exe -m pip install -r bridge/requirements.txt
+$python = '.venv/Scripts/python.exe'
+& $python -c "import importlib.util as u, sys; sys.exit(any(u.find_spec(m) is None for m in ('faster_whisper','transformers','sentencepiece','torch','numpy','sacremoses')))"
+if ($LASTEXITCODE) {
+    & $python -m pip install -r bridge/requirements.txt
+}
 if ($LASTEXITCODE) { exit $LASTEXITCODE }
 $protectedKey = Join-Path $env:LOCALAPPDATA 'Relay/speech.dpapi'
 if (!$env:DEEPGRAM_API_KEY -and (Test-Path $protectedKey)) {
