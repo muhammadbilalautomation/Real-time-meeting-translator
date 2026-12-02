@@ -1,4 +1,6 @@
 """Loopback-only speech bridge. Only the local studio and its private hosted origin can use it."""
+import sys
+import webbrowser
 import base64
 import json
 import os
@@ -6,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import threading
+from urllib.parse import urlsplit, parse_qs
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -26,30 +29,43 @@ voice_test = subprocess.run([espeak, "--voices=ur"], capture_output=True, text=T
 if len(voice_test.stdout.strip().splitlines()) < 2:
     raise SystemExit("Install the eSpeak NG Urdu voice data.")
 recognizer = WhisperModel(os.getenv("WHISPER_MODEL", "small"), device="cpu", compute_type="int8", num_workers=2)
-model_name = "Helsinki-NLP/opus-mt-en-ur"
-tokenizer = MarianTokenizer.from_pretrained(model_name)
-translator = MarianMTModel.from_pretrained(model_name).eval()
 lock = threading.Lock()
+translation_pair = None
 
-def phrase(raw, outgoing):
-    audio = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
-    segments, _ = recognizer.transcribe(audio, language="ur" if outgoing else "en",
-        task="translate" if outgoing else "transcribe", beam_size=1, vad_filter=True,
-        condition_on_previous_text=False)
-    text = " ".join(s.text.strip() for s in segments).strip()
+def translate_english(text, language):
+    global translation_pair
+    with lock:
+        if translation_pair is None or translation_pair[0] != language:
+            name = "Helsinki-NLP/opus-mt-en-" + language
+            translation_pair = (language, MarianTokenizer.from_pretrained(name), MarianMTModel.from_pretrained(name).eval())
+        _, tokenizer, translator = translation_pair
+        ids = translator.generate(**tokenizer(text, return_tensors="pt", truncation=True), max_new_tokens=140)
+        return tokenizer.decode(ids[0], skip_special_tokens=True)
+
+def phrase(raw, outgoing, language):
+    key = os.getenv("DEEPGRAM_API_KEY")
+    if key and not outgoing:
+        request = urllib.request.Request(
+            "https://api.deepgram.com/v1/listen?model=nova-3&language=en&encoding=linear16&sample_rate=16000&channels=1",
+            data=raw, headers={"Authorization":"Token "+key,"Content-Type":"application/octet-stream"})
+        with urllib.request.urlopen(request, timeout=20) as response:
+            text = json.load(response)["results"]["channels"][0]["alternatives"][0]["transcript"]
+    else:
+        audio = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
+        segments, _ = recognizer.transcribe(audio, language=language if outgoing else "en",
+            task="translate" if outgoing else "transcribe", beam_size=1, vad_filter=True,
+            condition_on_previous_text=False)
+        text = " ".join(s.text.strip() for s in segments).strip()
     if not text:
         return {"text": ""}
     if not outgoing:
-        with lock:
-            ids = translator.generate(**tokenizer(text, return_tensors="pt", truncation=True), max_new_tokens=140)
-            text = tokenizer.decode(ids[0], skip_special_tokens=True)
-    key = os.getenv("DEEPGRAM_API_KEY")
+        text = translate_english(text, language)
     if outgoing and key:
         request = urllib.request.Request("https://api.deepgram.com/v1/speak?model=aura-2-thalia-en", data=json.dumps({"text":text}).encode(), headers={"Authorization":"Token "+key,"Content-Type":"application/json"})
         with urllib.request.urlopen(request, timeout=20) as response:
             audio_bytes, mime = response.read(), response.headers.get_content_type()
     else:
-        audio_bytes = subprocess.run([espeak,"-v","en" if outgoing else "ur","--stdout","--stdin"],
+        audio_bytes = subprocess.run([espeak,"-v","en" if outgoing else language,"-b","1","--stdout","--stdin"],
             input=text.encode("utf-8"),capture_output=True,timeout=20,check=True).stdout
         mime="audio/wav"
     return {"text":text,"audio":base64.b64encode(audio_bytes).decode(),"mime":mime}
@@ -82,13 +98,19 @@ class API(BaseHTTPRequestHandler):
         self.reply(200,(ROOT/"dist"/name).read_bytes(),mime+"; charset=utf-8")
     def do_POST(self):
         if not self.allowed() or self.headers.get("Origin") not in ALLOWED:return self.reply(403)
-        if self.path not in ("/phrase/in","/phrase/out"):return self.reply(404)
+        route = urlsplit(self.path)
+        language = parse_qs(route.query).get("language", ["ur"])[0]
+        if language not in ("ur", "hi"):return self.reply(400)
+        if route.path not in ("/phrase/in","/phrase/out"):return self.reply(404)
         try:size=int(self.headers.get("Content-Length","0"))
         except ValueError:return self.reply(400)
         if not 0<size<=256000 or size%2:return self.reply(400)
-        try:payload=phrase(self.rfile.read(size),self.path.endswith("/out"))
+        try:payload=phrase(self.rfile.read(size),route.path.endswith("/out"),language)
         except Exception:return self.reply(503,b'{"error":"speech_failed"}')
         self.reply(200,json.dumps(payload).encode())
 if __name__=="__main__":
-    print("Open "+LOCAL,flush=True)
-    ThreadingHTTPServer(("127.0.0.1",18746),API).serve_forever()
+    with ThreadingHTTPServer(("127.0.0.1",18746),API) as server:
+        print("Open "+LOCAL,flush=True)
+        if "--open" in sys.argv:
+            webbrowser.open_new_tab(LOCAL)
+        server.serve_forever()

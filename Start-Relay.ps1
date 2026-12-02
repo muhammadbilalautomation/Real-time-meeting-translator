@@ -15,4 +15,6 @@ if (!$env:DEEPGRAM_API_KEY -and (Test-Path $protectedKey)) {
     $secret = (Get-Content -Raw $protectedKey).Trim() | ConvertTo-SecureString
     $env:DEEPGRAM_API_KEY = [System.Net.NetworkCredential]::new('', $secret).Password
 }
-& .venv/Scripts/python.exe bridge/server.py
+$env:OMP_NUM_THREADS='2'
+$env:MKL_NUM_THREADS='2'
+& .venv/Scripts/python.exe bridge/server.py --open

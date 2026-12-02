@@ -5,32 +5,71 @@ const base='http://127.0.0.1:18746';
 const roles=['mic','client','meeting','phones'];
 let language=localStorage.getItem('language')==='ur'?'ur':'en';
 let status='idle', session=null, muted=false, inventory=[];
+let platform=localStorage.getItem('platform')==='zoom'?'zoom':'meet';
+let spoken=localStorage.getItem('spoken')==='hi'?'hi':'ur';
+let panel='routing',service='checking',started=0;
 const t=key=>copy[language][key];
 function state(key){status=key;by('status').textContent=t(key)}
 function render(){
  document.documentElement.lang=language;document.documentElement.dir=language==='ur'?'rtl':'ltr';
  document.querySelectorAll('[data-t]').forEach(el=>el.textContent=t(el.dataset.t));
  by('language').value=language;by('start').textContent=t(session?'stop':'start');
- by('mute').textContent=t(muted?'unmute':'mute');state(status);selectors();
+ by('mute').textContent=t(muted?'unmute':'mute');state(status);selectors();paintSetup();
 }
 function selectors(){
  by('selectors').replaceChildren();
  for(const role of roles){
   const label=document.createElement('label'),select=document.createElement('select');
   label.textContent=t(role);select.id=role;select.add(new Option(t('choose'),''));
-  if(role==='meeting' && navigator.mediaDevices?.getDisplayMedia)select.add(new Option(t('tabAudio'),'tab-audio'));
+  if(role==='meeting' && platform==='meet' && navigator.mediaDevices?.getDisplayMedia)select.add(new Option(t('tabAudio'),'tab-audio'));
   for(const device of inventory.filter(d=>d.kind===(['mic','meeting'].includes(role)?'audioinput':'audiooutput') && !['default','communications'].includes(d.deviceId))){
    select.add(new Option(device.label||device.kind,device.deviceId));
   }
   select.value=localStorage.getItem(role)||'';select.disabled=!!session;
-  select.onchange=()=>localStorage.setItem(role,select.value);label.append(select);by('selectors').append(label);
+  select.onchange=()=>{localStorage.setItem(role,select.value);paintSetup()};label.append(select);by('selectors').append(label);
  }
 }
-by('settings').onclick=()=>dialog.showModal();
+function paintSetup(){
+ by('spoken').value=spoken;
+ for(const id of ['meetBtn','zoomBtn','spoken','clientLang','devices'])by(id).disabled=!!session;
+ for(const name of ['meet','zoom'])by(name+'Btn').setAttribute('aria-pressed',String(platform===name));
+ by('platformHelp').textContent=t(platform==='meet'?'metHelp':'zmHelp');
+ by('instructions').textContent=t(platform)+(platform==='zoom'?' '+t('cables'):'');
+ by('routeHint').textContent=t(roles.every(r=>localStorage.getItem(r))?'complete':'missing')+' '+t('privacy');
+ by('dialogTitle').textContent=t(panel==='preferences'?'settings':'configure');
+ by('preferences').hidden=panel!=='preferences';by('routing').hidden=panel!=='routing';
+ by('service').textContent=t(service);
+}
+function showPanel(name){panel=name;paintSetup();dialog.showModal()}
+by('settings').onclick=()=>showPanel('preferences');
+by('navConnect').onclick=by('configure').onclick=()=>showPanel('routing');
+by('spoken').onchange=e=>{spoken=e.target.value;localStorage.setItem('spoken',spoken)};
+for(const name of ['meet','zoom'])by(name+'Btn').onclick=()=>{
+ platform=name;localStorage.setItem('platform',name);
+ if(name==='meet')localStorage.setItem('meeting','tab-audio');
+ else if(localStorage.getItem('meeting')==='tab-audio')localStorage.removeItem('meeting');
+ selectors();showPanel('routing');
+};
+if(platform==='meet' && !localStorage.getItem('meeting'))localStorage.setItem('meeting','tab-audio');
+async function checkService(){
+ try{const r=await fetch(base+'/health',{signal:AbortSignal.timeout(4000)});service=r.ok&&(await r.json()).ready?'online':'offlineChip'}catch{service='offlineChip'}
+ by('service').textContent=t(service);
+}
+checkService();setInterval(checkService,15000);
+
 by('language').onchange=e=>{language=e.target.value;localStorage.setItem('language',language);render()};
 async function refresh(){
  let probe;
- try{probe=await navigator.mediaDevices.getUserMedia({audio:true});inventory=await navigator.mediaDevices.enumerateDevices();selectors();state('ready')}
+ try{probe=await navigator.mediaDevices.getUserMedia({audio:true});inventory=await navigator.mediaDevices.enumerateDevices();
+ const available=inventory.filter(d=>d.deviceId && !['communications','default'].includes(d.deviceId));
+ const preferred={mic:['audioinput',/microphone/i],phones:['audiooutput',/headphones|speakers/i],client:['audiooutput',/cable(?: a)? input/i],meeting:['audioinput',/cable b output/i]};
+ for(const [role,[kind,pattern]] of Object.entries(preferred)){
+  const saved=localStorage.getItem(role);
+  if(role==='meeting' && saved==='tab-audio' || available.some(d=>d.kind===kind && d.deviceId===saved))continue;
+  const matches=available.filter(d=>d.kind===kind && pattern.test(d.label));localStorage.removeItem(role);
+  if(matches.length===1)localStorage.setItem(role,matches[0].deviceId);
+ }
+ selectors();paintSetup();state('ready')}
  catch{state('permission');dialog.close()}finally{probe?.getTracks().forEach(t=>t.stop())}
 }
 by('devices').onclick=refresh;
@@ -39,7 +78,7 @@ function finish(key='idle'){
  for(const c of old?.channels||[]){
   c.done?.();c.stream?.getTracks().forEach(t=>t.stop());c.ctx?.close().catch(()=>{});c.player.pause();c.player.removeAttribute('src');c.player.load();if(c.url)URL.revokeObjectURL(c.url);
  }
- by('inMeter').value=by('outMeter').value=0;muted=false;by('mute').disabled=true;state(key);render();
+ by('inMeter').value=by('outMeter').value=0;started=0;muted=false;by('mute').disabled=true;state(key);render();
 }
 async function channel(s,direction,input,output){
  const outgoing=direction==='out';
@@ -59,10 +98,10 @@ async function channel(s,direction,input,output){
   if(++queued>6){finish('busy');return}
   chain=chain.then(async()=>{
    if(!valid())return;
-   const response=await fetch(base+'/phrase/'+direction,{method:'POST',body:pcm,signal:s.abort.signal});
+   const response=await fetch(base+'/phrase/'+direction+'?language='+spoken,{method:'POST',body:pcm,signal:s.abort.signal});
    if(!response.ok)throw Error();
    const result=await response.json();if(!valid()||!result.text)return;
-   const row=document.createElement('li'),name=document.createElement('small');name.textContent=t(outgoing?'ue':'eu');row.append(name,document.createTextNode(result.text));by('lines').append(row);
+   const row=document.createElement('li'),name=document.createElement('small');name.textContent=outgoing?by('spoken').selectedOptions[0].text+' → English':'English → '+by('spoken').selectedOptions[0].text;row.append(name,document.createTextNode(result.text));by('lines').append(row);by('empty').hidden=true;
    if(c.url)URL.revokeObjectURL(c.url);
    const bytes=Uint8Array.from(atob(result.audio),ch=>ch.charCodeAt(0));c.url=URL.createObjectURL(new Blob([bytes],{type:result.mime}));c.player.src=c.url;
    await new Promise((resolve,reject)=>{c.done=resolve;c.player.onended=resolve;c.player.onerror=reject;c.player.play().catch(reject)});
@@ -83,7 +122,7 @@ by('start').onclick=async()=>{
  if(session){finish();return}
  if(!('setSinkId' in HTMLMediaElement.prototype)){state('unsupported');return}
  const [mic,client,meeting,phones]=roles.map(r=>localStorage.getItem(r));
- if(!mic||!client||!meeting||!phones){state('setup');dialog.showModal();return}
+ if(!mic||!client||!meeting||!phones){state('setup');showPanel('routing');return}
  if(mic===meeting||client===phones){state('distinct');return}
  const s={channels:[],abort:new AbortController()};session=s;render();state('loading');
  try{
@@ -99,7 +138,21 @@ by('start').onclick=async()=>{
  }catch{if(session===s)finish('offline');return}
  try{
   await channel(s,'out',mic,client);if(session!==s)return;await channel(s,'in',meeting,phones);if(session!==s)return;
-  by('lines').replaceChildren();by('mute').disabled=false;state('live');
+  started=Date.now();by('empty').hidden=false;by('lines').replaceChildren();by('mute').disabled=false;state('live');
  }catch{if(session===s)finish('failure')}
 };
 window.addEventListener('pagehide',()=>finish());render();
+
+const canvas=by('wave'),ctx=canvas.getContext('2d');
+const history=[new Array(72).fill(0),new Array(72).fill(0)];
+setInterval(()=>{
+ const width=canvas.clientWidth,height=canvas.clientHeight;
+ if(canvas.width!==width)canvas.width=width;if(canvas.height!==height)canvas.height=height;
+ ctx.clearRect(0,0,width,height);
+ for(const [i,meter] of ['outMeter','inMeter'].entries()){
+  const values=history[i];values.shift();values.push(Math.min(1,by(meter).value/.12));ctx.fillStyle=i?'#76cadc':'#b4ef83';
+  values.forEach((v,j)=>{const h=2+v*(height-4);ctx.fillRect((i*72+j)*width/144,(height-h)/2,Math.max(1,width/180),h)});
+ }
+ const sec=started?Math.floor((Date.now()-started)/1000):0;
+ by('clock').textContent=[Math.floor(sec/60),sec%60].map(n=>String(n).padStart(2,'0')).join(':');
+},120);
