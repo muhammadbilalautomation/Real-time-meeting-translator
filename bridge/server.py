@@ -14,6 +14,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import numpy as np
 from faster_whisper import WhisperModel
+from huggingface_hub import try_to_load_from_cache
 from transformers import MarianMTModel, MarianTokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,6 +38,9 @@ def translate_english(text, language):
     with lock:
         if translation_pair is None or translation_pair[0] != language:
             name = "Helsinki-NLP/opus-mt-en-" + language
+            cached = try_to_load_from_cache(name, "pytorch_model.bin")
+            if isinstance(cached, str):
+                name = str(Path(cached).parent)
             translation_pair = (language, MarianTokenizer.from_pretrained(name), MarianMTModel.from_pretrained(name).eval())
         _, tokenizer, translator = translation_pair
         ids = translator.generate(**tokenizer(text, return_tensors="pt", truncation=True), max_new_tokens=140)
