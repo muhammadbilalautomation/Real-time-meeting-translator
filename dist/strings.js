@@ -27,7 +27,8 @@ export const copy = {
     unsupported: "Use a desktop browser that supports audio output selection.",
     loading: "Connecting audio…",
     failure: "Audio stopped. Check devices and the local speech service.",
-    busy: "Translation is falling behind. Session stopped to prevent stale audio.",
+    skipped:
+      "Translation is delayed. Some earlier audio was skipped. Please repeat the missed words.",
     permission:
       "Microphone access failed. Allow it in Chrome’s site settings, then detect devices again.",
     changed: "Device disconnected. Check Settings.",
@@ -119,7 +120,8 @@ export const copy = {
     unsupported: "ایسا ڈیسک ٹاپ براؤزر استعمال کریں جس میں اسپیکر چن سکیں۔",
     loading: "آواز جوڑ رہے ہیں…",
     failure: "آواز رک گئی۔ آلات اور مقامی سہولت جانچیں۔",
-    busy: "ترجمہ پیچھے رہ گیا۔ پرانی آواز چلنے سے روکنے کے لیے گفتگو بند کر دی ہے۔",
+    skipped:
+      "ترجمے میں دیر ہوئی اور کچھ پرانی آواز رہ گئی۔ جو بات رہ گئی ہو اسے دوبارہ کہیں۔",
     permission:
       "مائیک تک رسائی نہیں ملی۔ کروم میں اس صفحے کو مائیک کی اجازت دے کر دوبارہ تلاش کریں۔",
     changed: "آلہ منقطع ہو گیا۔ ترتیبات دیکھیں۔",

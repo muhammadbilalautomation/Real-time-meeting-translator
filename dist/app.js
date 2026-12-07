@@ -353,6 +353,7 @@ function finish(key = "finished") {
   old?.abort.abort();
   old?.tab?.getTracks().forEach((track) => track.stop());
   for (const c of old?.channels || []) {
+    c.pending.length = 0;
     c.done?.();
     c.stream?.getTracks().forEach((t) => t.stop());
     c.ctx?.close().catch(() => {});
@@ -376,10 +377,10 @@ async function channel(s, direction, input, output) {
     frames: [],
     size: 0,
     quiet: 0,
+    pending: [],
   };
   s.channels.push(c);
-  let queued = 0,
-    chain = Promise.resolve();
+  let processing = false;
   await c.player.setSinkId(output);
   if (session !== s) return;
   const stream =
@@ -408,52 +409,76 @@ async function channel(s, direction, input, output) {
         pcm[i++] = Math.max(-32768, Math.min(32767, x * 32768));
     c.frames = [];
     c.size = c.quiet = 0;
-    const gen = c.generation;
-    const valid = () => session === s && c.generation === gen;
-    if (++queued > 6) {
-      finish("busy");
-      return;
+    c.pending.push(pcm);
+    // Limit retained audio by duration, independently in each direction.
+    let samples = c.pending.reduce((total, part) => total + part.length, 0);
+    while (samples > 16000 * 30) {
+      samples -= c.pending.shift().length;
+      state("skipped");
     }
-    chain = chain
-      .then(async () => {
-        if (!valid()) return;
-        const response = await fetch(
-          base + "/phrase/" + direction + "?language=" + spoken,
-          { method: "POST", body: pcm, signal: s.abort.signal },
-        );
-        if (!response.ok) throw Error();
-        const result = await response.json();
-        if (!valid() || !result.text) return;
-        const row = document.createElement("li"),
-          name = document.createElement("small");
-        name.textContent = outgoing
-          ? by("spoken").selectedOptions[0].text + " → English"
-          : "English → " + by("spoken").selectedOptions[0].text;
-        row.append(name, document.createTextNode(result.text));
-        by("lines").append(row);
-        by("empty").hidden = true;
-        if (c.url) URL.revokeObjectURL(c.url);
-        const bytes = Uint8Array.from(atob(result.audio), (ch) =>
-          ch.charCodeAt(0),
-        );
-        c.url = URL.createObjectURL(new Blob([bytes], { type: result.mime }));
-        c.player.src = c.url;
-        await new Promise((resolve, reject) => {
-          c.done = resolve;
-          c.player.onended = resolve;
-          c.player.onerror = reject;
-          c.player.play().catch(reject);
-        });
-        if (valid()) {
-          if (outgoing) s.playedOut = true;
-          else s.playedIn = true;
-          paintConnection();
+    if (!processing) void drain();
+  }
+
+  async function drain() {
+    processing = true;
+    try {
+      while (session === s && c.pending.length) {
+        const gen = c.generation;
+        const valid = () => session === s && c.generation === gen;
+        // Combine adjacent waiting phrases up to the bridge's 8-second limit.
+        const parts = [c.pending.shift()];
+        let size = parts[0].length;
+        while (c.pending.length && size + c.pending[0].length <= 128000) {
+          const part = c.pending.shift();
+          parts.push(part);
+          size += part.length;
         }
-      })
-      .catch(() => {
-        if (valid()) finish("failure");
-      })
-      .finally(() => queued--);
+        const pcm = new Int16Array(size);
+        let offset = 0;
+        for (const part of parts) {
+          pcm.set(part, offset);
+          offset += part.length;
+        }
+        try {
+          const response = await fetch(
+            base + "/phrase/" + direction + "?language=" + spoken,
+            { method: "POST", body: pcm, signal: s.abort.signal },
+          );
+          if (!response.ok) throw Error();
+          const result = await response.json();
+          if (!valid() || !result.text) continue;
+          const row = document.createElement("li"),
+            name = document.createElement("small");
+          name.textContent = outgoing
+            ? by("spoken").selectedOptions[0].text + " → English"
+            : "English → " + by("spoken").selectedOptions[0].text;
+          row.append(name, document.createTextNode(result.text));
+          by("lines").append(row);
+          by("empty").hidden = true;
+          if (c.url) URL.revokeObjectURL(c.url);
+          const bytes = Uint8Array.from(atob(result.audio), (ch) =>
+            ch.charCodeAt(0),
+          );
+          c.url = URL.createObjectURL(new Blob([bytes], { type: result.mime }));
+          c.player.src = c.url;
+          await new Promise((resolve, reject) => {
+            c.done = resolve;
+            c.player.onended = resolve;
+            c.player.onerror = reject;
+            c.player.play().catch(reject);
+          });
+          if (valid()) {
+            if (outgoing) s.playedOut = true;
+            else s.playedIn = true;
+            paintConnection();
+          }
+        } catch {
+          if (valid()) finish("failure");
+        }
+      }
+    } finally {
+      processing = false;
+    }
   }
   processor.onaudioprocess = (e) => {
     if (session !== s || (outgoing && muted)) return;
@@ -484,6 +509,7 @@ by("mute").onclick = () => {
   muted = !muted;
   if (muted) {
     c.generation++;
+    c.pending.length = 0;
     c.frames = [];
     c.size = c.quiet = 0;
     c.player.pause();
