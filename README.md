@@ -1,20 +1,20 @@
-# Relay meeting translator
+# Real Time Meeting Translator
 
-English and Urdu desktop-browser studio, with independent device selection, microphone mute, in-memory transcript, and local speech synthesis. Static hosting serves the interface. Each tester needs the local speech bridge and a virtual cable for Meet tab capture, or two independent routes for desktop Zoom.
+Windows meeting audio translation between Urdu or Hindi and English. The interface starts in English. Open Settings to switch to Urdu.
 
-## Windows setup
-Install Python 3.11 or 3.12, eSpeak NG (including Urdu voice data) and two independent virtual audio cables. Put espeak-ng.exe on PATH or set ESPEAK_PATH. Run Start-Relay.ps1. First launch installs Python packages and downloads Whisper small and Helsinki-NLP/opus-mt-en-ur. WHISPER_MODEL may point at an existing faster-whisper model folder. Stop the earlier translator on port 18746 before launching. Open http://127.0.0.1:18746 in a desktop browser supporting setSinkId. The private hosted page may also request permission to access local devices.
+## Start the studio
 
-In Settings, enable audio devices. Select the physical mic, Cable A Input, Cable B Output and physical headphones, respectively. In Meet or Zoom select Cable A Output as microphone and Cable B Input as speaker. Short phrases are processed independently; simultaneous speech by different remote participants arrives mixed. Stop releases both capture streams. Reload clears the transcript.
+On Bilal's laptop, double-click the Real Time Meeting Translator desktop shortcut. From this repository, double-click Open-Relay.cmd and leave its window open during your call. The launcher opens http://127.0.0.1:18746 when ready. The private hosted interface also needs the local service. A fresh installation needs Python, eSpeak NG with Urdu and Hindi voices, a virtual audio cable and internet access for the initial model downloads. Use desktop Chrome and physical headphones.
 
-## Voice providers
-The default local voices use eSpeak NG. Optionally supply DEEPGRAM_API_KEY in the environment of the bridge to synthesize outbound English with Aura. The translated English text then goes to Deepgram. Incoming Urdu uses the local Urdu voice. No provider key belongs in the browser, source repository or chat. Free quota and latency depend on the account and device.
+## Join a call
 
-## Testing
-Check both meters, directions, headphones, virtual cables, microphone mute and stop in a two-person call. Test dates, prices, overlapping speech and sustained speech. Client-side settings are stored per origin. Capture and conversation text are not saved by the app. The legacy directory preserves the former single-direction local and Azure prototypes.
+1. Open the call and select Google Meet, Zoom Web or Zoom Desktop in the studio. Choose your spoken language. The client's language is English.
+2. Press Detect devices and allow microphone access. Check the displayed physical microphone and headphones. On some laptops, wired headphones appear as Speakers (Realtek). The studio sends English to the virtual cable input.
+3. In the meeting's own audio settings, use the matching cable Output as its microphone. With Meet or Zoom Web, choose headphones as its speaker. Start translation and share only the meeting tab with tab audio enabled. You may also hear the original audio. For Zoom Desktop, use two independent cables. Select the second cable Input as Zoom's speaker and the matching second Output as the return source in the studio.
+4. The connection monitor distinguishes ready devices, waiting for sound, incoming sound detected and translated audio playback. Ask your client to speak and confirm hearing your reply. These indicators reflect audio on the selected routes. The app cannot read the meeting's settings or verify what another person hears.
 
-For Google Meet with one cable, choose Meeting browser tab as incoming audio and share the Meet tab with audio enabled. Only audio is processed by the bridge. The original meeting audio may also be audible through the headphones.
-## Interpreter studio
-Double-click Open-Relay.cmd (or the Relay Studio desktop shortcut on Bilal's laptop). The browser opens when the local service is listening. Select My language (Urdu or Hindi), then Client language (English). The navigation bar has separate connection and interface settings. Choose Meet or desktop Zoom and enable audio devices before starting. Meet uses a shared tab with audio plus an outgoing virtual microphone. Zoom desktop uses independent outgoing and return audio cables. This is an audio-device integration, without platform account access.
+## Speech and data
 
-Hindi return speech uses Helsinki-NLP/opus-mt-en-hi and the local hi voice. Its model downloads on first use if missing. With the protected Deepgram key, incoming English audio goes to Nova-3 for transcription and outbound English text goes to Aura for speech. Local recognition is used for outgoing Urdu or Hindi. Phrases queue independently in each direction. Latency and meaning need verification in a real call.
+The local bridge recognizes Urdu or Hindi with Whisper and translates it to English. English-to-Urdu/Hindi text translation uses Marian. Local speech synthesis uses eSpeak NG. If a Deepgram key is configured in the bridge, incoming English audio goes to Nova-3 and outgoing English text to Aura. Keep provider credentials outside the browser and repository. Both directions process short phrases independently. The incoming stream combines everyone on the call.
+
+Device preferences persist in this browser. Captured audio and transcripts are not saved by the studio. Ending a session releases the capture streams. Reloading clears the transcript.

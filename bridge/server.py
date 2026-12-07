@@ -12,10 +12,6 @@ from urllib.parse import urlsplit, parse_qs
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-import numpy as np
-from faster_whisper import WhisperModel
-from huggingface_hub import try_to_load_from_cache
-from transformers import MarianMTModel, MarianTokenizer
 
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = "http://127.0.0.1:18746"
@@ -29,11 +25,28 @@ if not espeak:
 voice_test = subprocess.run([espeak, "--voices=ur"], capture_output=True, text=True, check=True)
 if len(voice_test.stdout.strip().splitlines()) < 2:
     raise SystemExit("Install the eSpeak NG Urdu voice data.")
-recognizer = WhisperModel(os.getenv("WHISPER_MODEL", "small"), device="cpu", compute_type="int8", num_workers=2)
+recognizer = None
+recognizer_lock = threading.Lock()
+
+def get_recognizer():
+    global recognizer
+    with recognizer_lock:
+        if recognizer is None:
+            from faster_whisper import WhisperModel
+            from huggingface_hub import try_to_load_from_cache
+            model = os.getenv("WHISPER_MODEL")
+            if not model:
+                cached = try_to_load_from_cache("Systran/faster-whisper-small", "model.bin")
+                model = str(Path(cached).parent) if isinstance(cached, str) else "small"
+            recognizer = WhisperModel(model, device="cpu", compute_type="int8", num_workers=2)
+        return recognizer
+
 lock = threading.Lock()
 translation_pair = None
 
 def translate_english(text, language):
+    from transformers import MarianMTModel, MarianTokenizer
+    from huggingface_hub import try_to_load_from_cache
     global translation_pair
     with lock:
         if translation_pair is None or translation_pair[0] != language:
@@ -55,8 +68,9 @@ def phrase(raw, outgoing, language):
         with urllib.request.urlopen(request, timeout=20) as response:
             text = json.load(response)["results"]["channels"][0]["alternatives"][0]["transcript"]
     else:
+        import numpy as np
         audio = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
-        segments, _ = recognizer.transcribe(audio, language=language if outgoing else "en",
+        segments, _ = get_recognizer().transcribe(audio, language=language if outgoing else "en",
             task="translate" if outgoing else "transcribe", beam_size=1, vad_filter=True,
             condition_on_previous_text=False)
         text = " ".join(s.text.strip() for s in segments).strip()
@@ -96,6 +110,13 @@ class API(BaseHTTPRequestHandler):
     def do_GET(self):
         if not self.allowed():return self.reply(403)
         if self.path=="/health":return self.reply(200,b'{"ready":true}')
+        if self.path == "/sound-check.wav":
+            try:
+                sample = subprocess.run([espeak, "-v", "en", "--stdout", "Meeting audio test."],
+                                        capture_output=True, timeout=8, check=True)
+            except (OSError, subprocess.SubprocessError):
+                return self.reply(503)
+            return self.reply(200, sample.stdout, "audio/wav")
         files={"/":("index.html","text/html"),"/style.css":("style.css","text/css"),"/app.js":("app.js","text/javascript"),"/strings.js":("strings.js","text/javascript")}
         if self.path not in files:return self.reply(404)
         name,mime=files[self.path]

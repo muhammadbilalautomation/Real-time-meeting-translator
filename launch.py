@@ -26,6 +26,29 @@ def read_voice_key(path):
         ctypes.memset(result.data, 0, result.size)
         ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(result.data))
 
+def repair_runtime(python):
+    """Reconnect a Windows venv if its original Store runtime was updated."""
+    config = ROOT / ".venv/pyvenv.cfg"
+    fields = dict(line.split(" = ", 1) for line in config.read_text().splitlines() if " = " in line)
+    original = Path(fields.get("home", "")) / "python.exe"
+    if original.is_file():
+        return
+    version = ".".join(fields.get("version", "").split(".")[:2])
+    candidates = [Path(sys.executable)]
+    if "OpenAI.CodexPrimaryRuntime." in str(original):
+        query = "Get-AppxPackage '*CodexPrimaryRuntime*' | Sort-Object Version -Descending | ForEach-Object { $_.InstallLocation }"
+        locations = subprocess.check_output(["powershell", "-NoProfile", "-Command", query], text=True)
+        candidates.extend(Path(line) / "dependencies/python/python.exe" for line in locations.splitlines())
+    for candidate in candidates:
+        if not candidate.is_file():
+            continue
+        probe = subprocess.run([str(candidate), "-c", "import sys; print('%d.%d' % sys.version_info[:2])"], capture_output=True, text=True)
+        if probe.stdout.strip() == version:
+            subprocess.run([str(candidate), "-m", "venv", "--without-pip", "--upgrade", str(python.parents[1])], check=True)
+            return
+    raise RuntimeError(f"Install Python {version} to restore the local speech service.")
+
+
 def main():
     try:
         with urllib.request.urlopen(URL+"/health", timeout=1) as response:
@@ -38,6 +61,8 @@ def main():
     python = ROOT/".venv/Scripts/python.exe"
     if not python.exists():
         subprocess.run([sys.executable,"-m","venv",str(ROOT/".venv")],check=True)
+    else:
+        repair_runtime(python)
     probe = subprocess.run([str(python),"-c","import importlib.util as u; assert all(u.find_spec(n) for n in ('torch','transformers','faster_whisper','sentencepiece','sacremoses'))"])
     if probe.returncode:
         subprocess.run([str(python),"-m","pip","install","-r",str(ROOT/"bridge/requirements.txt")],check=True)
