@@ -154,6 +154,12 @@ function paintConnection() {
     : !issue() && service === "online"
       ? "armed"
       : "off";
+  for (const direction of ["out", "in"]) {
+    const channel = session?.channels.find(
+      (item) => item.direction === direction,
+    );
+    by(direction + "Stage").textContent = channel ? t(channel.stage) : "";
+  }
   const states = [key];
   if (session?.playedOut) states.push("sent");
   if (session?.playedIn) states.push("translated");
@@ -372,6 +378,8 @@ function finish(key = "finished") {
 async function channel(s, direction, input, output) {
   const outgoing = direction === "out";
   const c = {
+    direction,
+    stage: outgoing ? "listenMic" : "listenTab",
     player: new Audio(),
     generation: 0,
     frames: [],
@@ -440,13 +448,26 @@ async function channel(s, direction, input, output) {
           offset += part.length;
         }
         try {
+          c.stage = "converting";
+          paintConnection();
           const response = await fetch(
             base + "/phrase/" + direction + "?language=" + spoken,
             { method: "POST", body: pcm, signal: s.abort.signal },
           );
-          if (!response.ok) throw Error();
+          if (!response.ok) {
+            if (valid()) {
+              c.stage = "phraseFailed";
+              paintConnection();
+            }
+            continue;
+          }
           const result = await response.json();
-          if (!valid() || !result.text) continue;
+          if (!valid()) continue;
+          if (!result.text) {
+            c.stage = "unclear";
+            paintConnection();
+            continue;
+          }
           const row = document.createElement("li"),
             name = document.createElement("small");
           name.textContent = outgoing
@@ -460,6 +481,8 @@ async function channel(s, direction, input, output) {
             ch.charCodeAt(0),
           );
           c.url = URL.createObjectURL(new Blob([bytes], { type: result.mime }));
+          c.stage = outgoing ? "playingCable" : "playingPhones";
+          paintConnection();
           c.player.src = c.url;
           await new Promise((resolve, reject) => {
             c.done = resolve;
@@ -468,6 +491,7 @@ async function channel(s, direction, input, output) {
             c.player.play().catch(reject);
           });
           if (valid()) {
+            c.stage = outgoing ? "sent" : "translated";
             if (outgoing) s.playedOut = true;
             else s.playedIn = true;
             paintConnection();
@@ -509,12 +533,18 @@ by("mute").onclick = () => {
   muted = !muted;
   if (muted) {
     c.generation++;
+    c.stage = "micMuted";
+    paintConnection();
     c.pending.length = 0;
     c.frames = [];
     c.size = c.quiet = 0;
     c.player.pause();
     c.done?.();
     by("outMeter").value = 0;
+  }
+  if (!muted) {
+    c.stage = "listenMic";
+    paintConnection();
   }
   by("mute").textContent = t(muted ? "unmute" : "mute");
 };
@@ -546,7 +576,7 @@ by("start").onclick = async () => {
     if (meeting === "tab-audio") {
       const shared = await navigator.mediaDevices.getDisplayMedia({
         video: { displaySurface: "browser" },
-        audio: true,
+        audio: { suppressLocalAudioPlayback: true },
         selfBrowserSurface: "exclude",
         systemAudio: "exclude",
       });

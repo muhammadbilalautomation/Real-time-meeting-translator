@@ -185,3 +185,24 @@ export const copy = {
       "آزمائشی آواز چل نہ سکی۔ باہر جانے والی کیبل دیکھیں اور اسٹوڈیو کروم میں کھولیں۔",
   },
 };
+
+Object.assign(copy.en, {
+  phraseFailed: "This phrase failed. Please repeat it.",
+  listenMic: "Waiting for your voice",
+  listenTab: "Waiting for the shared tab",
+  converting: "Speech received · translating…",
+  unclear: "No words recognized. Try a short sentence.",
+  playingCable: "Playing English to the meeting cable",
+  playingPhones: "Playing translation to your headphones",
+  micMuted: "Studio microphone muted",
+});
+Object.assign(copy.ur, {
+  phraseFailed: "اس جملے کا ترجمہ نہیں ہو سکا۔ دوبارہ کہیں۔",
+  listenMic: "آپ کی آواز کا انتظار ہے",
+  listenTab: "میٹنگ کے ٹیب سے آواز کا انتظار ہے",
+  converting: "آواز ملی، ترجمہ ہو رہا ہے",
+  unclear: "الفاظ سمجھ نہیں آئے۔ ایک چھوٹا جملہ بولیں۔",
+  playingCable: "انگریزی آواز میٹنگ کی کیبل پر چل رہی ہے",
+  playingPhones: "ترجمہ ہیڈفون میں چل رہا ہے",
+  micMuted: "اسٹوڈیو کا مائیک بند ہے",
+});

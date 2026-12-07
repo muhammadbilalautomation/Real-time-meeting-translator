@@ -38,26 +38,46 @@ def get_recognizer():
             if not model:
                 cached = try_to_load_from_cache("Systran/faster-whisper-small", "model.bin")
                 model = str(Path(cached).parent) if isinstance(cached, str) else "small"
-            recognizer = WhisperModel(model, device="cpu", compute_type="int8", num_workers=2)
+            recognizer = WhisperModel(model, device="cpu", compute_type="int8", cpu_threads=3, num_workers=1)
         return recognizer
 
 lock = threading.Lock()
 translation_pair = None
 
 def translate_english(text, language):
-    from transformers import MarianMTModel, MarianTokenizer
-    from huggingface_hub import try_to_load_from_cache
     global translation_pair
     with lock:
         if translation_pair is None or translation_pair[0] != language:
             name = "Helsinki-NLP/opus-mt-en-" + language
-            cached = try_to_load_from_cache(name, "pytorch_model.bin")
-            if isinstance(cached, str):
-                name = str(Path(cached).parent)
-            translation_pair = (language, MarianTokenizer.from_pretrained(name), MarianMTModel.from_pretrained(name).eval())
-        _, tokenizer, translator = translation_pair
+            compact = Path(os.getenv("LOCALAPPDATA", "")) / "Relay/models" / f"en-{language}-int8"
+            if all((compact / filename).is_file() for filename in ("model.bin", "source.spm", "target.spm")):
+                import ctranslate2
+                import sentencepiece as spm
+                encoder = spm.SentencePieceProcessor(model_file=str(compact / "source.spm"))
+                decoder = spm.SentencePieceProcessor(model_file=str(compact / "target.spm"))
+                engine = ctranslate2.Translator(str(compact), device="cpu", compute_type="int8", intra_threads=2)
+                def translate(text):
+                    source = encoder.encode(text, out_type=str) + ["</s>"]
+                    result = engine.translate_batch([source], beam_size=3, max_decoding_length=140)[0]
+                    return decoder.decode(result.hypotheses[0])
+                translation_pair = (language, translate)
+            else:
+                translation_pair = (language, load_marian(name))
+        return translation_pair[1](text)
+
+
+def load_marian(name):
+    from transformers import MarianMTModel, MarianTokenizer
+    from huggingface_hub import try_to_load_from_cache
+    cached = try_to_load_from_cache(name, "pytorch_model.bin")
+    if isinstance(cached, str):
+        name = str(Path(cached).parent)
+    tokenizer = MarianTokenizer.from_pretrained(name)
+    translator = MarianMTModel.from_pretrained(name).eval()
+    def translate(text):
         ids = translator.generate(**tokenizer(text, return_tensors="pt", truncation=True), max_new_tokens=140)
         return tokenizer.decode(ids[0], skip_special_tokens=True)
+    return translate
 
 def phrase(raw, outgoing, language):
     key = os.getenv("DEEPGRAM_API_KEY")
@@ -72,7 +92,8 @@ def phrase(raw, outgoing, language):
         audio = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768
         segments, _ = get_recognizer().transcribe(audio, language=language if outgoing else "en",
             task="translate" if outgoing else "transcribe", beam_size=1, vad_filter=True,
-            condition_on_previous_text=False)
+            condition_on_previous_text=False, temperature=0, without_timestamps=True,
+            max_new_tokens=max(24, int(len(audio) / 16000) * 8 + 16))
         text = " ".join(s.text.strip() for s in segments).strip()
     if not text:
         return {"text": ""}
