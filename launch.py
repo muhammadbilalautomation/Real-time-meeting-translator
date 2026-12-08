@@ -53,9 +53,13 @@ def main():
     try:
         with urllib.request.urlopen(URL+"/health", timeout=1) as response:
             import json
-            if json.load(response).get("ready"):
+            health = json.load(response)
+            if health.get("ready") and health.get("apiVersion") == 2:
                 webbrowser.open_new_tab(URL)
                 return 0
+            if health.get("ready"):
+                print("Close the older translator window, then start this shortcut again.")
+                return 1
     except (OSError, ValueError):
         pass
     python = ROOT/".venv/Scripts/python.exe"
@@ -63,7 +67,7 @@ def main():
         subprocess.run([sys.executable,"-m","venv",str(ROOT/".venv")],check=True)
     else:
         repair_runtime(python)
-    probe = subprocess.run([str(python),"-c","import importlib.util as u; assert all(u.find_spec(n) for n in ('torch','transformers','faster_whisper','sentencepiece','sacremoses'))"])
+    probe = subprocess.run([str(python),"-c","import importlib.util as u; assert all(u.find_spec(n) for n in ('torch','transformers','faster_whisper','sentencepiece','sacremoses','websockets','google.genai'))"])
     if probe.returncode:
         subprocess.run([str(python),"-m","pip","install","-r",str(ROOT/"bridge/requirements.txt")],check=True)
     env=os.environ.copy()

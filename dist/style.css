@@ -357,6 +357,19 @@ dialog label,
 dialog p {
   margin-top: 16px;
 }
+dialog input {
+  display: block;
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 7px;
+  padding: 12px;
+  border: 1px solid #c9c3d4;
+  border-radius: 8px;
+  font: inherit;
+}
+#saveGeminiKey { margin-top: 12px; }
+.keyHelp { display: inline-block; margin: 12px 0 0 14px; }
+#keyStatus { min-height: 1.5em; }
 [dir="rtl"] body {
   font-family: "Segoe UI", Tahoma, sans-serif;
   line-height: 1.75;

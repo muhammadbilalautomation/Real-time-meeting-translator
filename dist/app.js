@@ -16,7 +16,8 @@ let status = "idle",
   session = null,
   muted = false,
   started = 0,
-  service = "checking";
+  service = "checking",
+  liveReady = false;
 let inventory = [],
   scanned = false,
   detecting = false,
@@ -192,7 +193,7 @@ function paintSetup() {
         : problem || "detected",
   );
   by("start").disabled =
-    !session && (!!problem || service !== "online" || detecting || testing);
+    !session && (!!problem || service !== "online" || !liveReady || detecting || testing);
   by("mute").hidden = !session;
   by("soundCheck").hidden = !!session;
   by("soundCheck").disabled =
@@ -228,7 +229,7 @@ function paintSetup() {
   by("service").dataset.online = String(service === "online");
   if (!session && (status === "idle" || status === "finished"))
     by("status").textContent = t(
-      service === "offlineChip" ? "bridgeOff" : status,
+      service === "offlineChip" ? "bridgeOff" : !liveReady ? "keyMissing" : status,
     );
   paintConnection();
 }
@@ -273,6 +274,26 @@ by("soundCheck").onclick = async () => {
   }
 };
 by("settings").onclick = () => document.querySelector("dialog").showModal();
+by("saveGeminiKey").onclick = async () => {
+  const input = by("geminiKey"), button = by("saveGeminiKey");
+  const key = input.value.trim();
+  if (!key) return;
+  button.disabled = true;
+  try {
+    const response = await fetch(base + "/gemini-key", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ key }),
+    });
+    if (!response.ok) throw Error();
+    input.value = "";
+    by("keyStatus").textContent = t("keySaved");
+    await checkService();
+  } catch {
+    by("keyStatus").textContent = t("keyFailed");
+  } finally {
+    button.disabled = false;
+  }
+};
 by("language").onchange = (e) => {
   language = e.target.value;
   localStorage.language = language;
@@ -295,9 +316,12 @@ async function checkService() {
     const r = await fetch(base + "/health", {
       signal: AbortSignal.timeout(4000),
     });
-    service = r.ok && (await r.json()).ready ? "online" : "offlineChip";
+    const health = r.ok ? await r.json() : {};
+    service = health.ready ? "online" : "offlineChip";
+    liveReady = !!health.liveReady;
   } catch {
     service = "offlineChip";
+    liveReady = false;
   }
   paintSetup();
 }
@@ -359,13 +383,22 @@ function finish(key = "finished") {
   old?.abort.abort();
   old?.tab?.getTracks().forEach((track) => track.stop());
   for (const c of old?.channels || []) {
-    c.pending.length = 0;
+    c.pending?.splice(0);
     c.done?.();
+    if (c.socket) {
+      c.socket.onclose = null;
+      c.socket.close();
+    }
     c.stream?.getTracks().forEach((t) => t.stop());
     c.ctx?.close().catch(() => {});
-    c.player.pause();
-    c.player.removeAttribute("src");
-    c.player.load();
+    c.outputCtx?.close().catch(() => {});
+    for (const source of c.sources || []) source.stop();
+    c.player?.pause();
+    if (c.player) {
+      c.player.srcObject = null;
+      c.player.removeAttribute("src");
+      c.player.load();
+    }
     if (c.url) URL.revokeObjectURL(c.url);
   }
   by("inMeter").value = by("outMeter").value = 0;
@@ -374,6 +407,131 @@ function finish(key = "finished") {
   by("mute").disabled = true;
   state(key);
   render();
+}
+async function liveChannel(s, direction, input, output) {
+  const outgoing = direction === "out";
+  const c = {
+    direction, stage: "liveConnecting", socket: null, player: new Audio(),
+    sources: new Set(), nextPlay: 0,
+  };
+  s.channels.push(c);
+  const socket = new WebSocket(
+    `ws://127.0.0.1:18747/live?direction=${direction}&language=${spoken}`,
+  );
+  socket.binaryType = "arraybuffer";
+  c.socket = socket;
+  await new Promise((resolve, reject) => {
+    const timeout = setTimeout(() => reject(Error("Live connection timed out")), 20000);
+    const fail = () => { clearTimeout(timeout); reject(Error("Live connection failed")); };
+    socket.onerror = fail;
+    socket.onclose = fail;
+    socket.onmessage = (event) => {
+      if (typeof event.data !== "string") return;
+      try {
+        const packet = JSON.parse(event.data);
+        if (packet.type === "ready") {
+          clearTimeout(timeout);
+          resolve();
+        } else if (packet.type === "error") fail();
+      } catch { fail(); }
+    };
+  });
+  if (session !== s) return;
+  c.outputCtx = new AudioContext({ sampleRate: 24000 });
+  c.outputNode = c.outputCtx.createMediaStreamDestination();
+  c.player.srcObject = c.outputNode.stream;
+  await c.player.setSinkId(output);
+  await c.player.play();
+  await c.outputCtx.resume();
+  socket.onmessage = (event) => {
+    if (session !== s) return;
+    if (typeof event.data === "string") {
+      let packet;
+      try { packet = JSON.parse(event.data); } catch { return; }
+      if (packet.type === "error") {
+        finish("liveUnavailable");
+      } else if (packet.type === "transcript" && packet.text?.trim()) {
+        if (!c.line || c.line.textContent.length > 250) {
+          c.line = document.createElement("li");
+          const label = document.createElement("small");
+          label.textContent = outgoing
+            ? by("spoken").selectedOptions[0].text + " → English"
+            : "English → " + by("spoken").selectedOptions[0].text;
+          c.line.append(label);
+          by("lines").append(c.line);
+          by("empty").hidden = true;
+        }
+        c.line.append(document.createTextNode(packet.text + " "));
+        by("lines").scrollTop = by("lines").scrollHeight;
+      }
+      return;
+    }
+    if (!(event.data instanceof ArrayBuffer) || event.data.byteLength % 2) return;
+    const pcm = new DataView(event.data);
+    const buffer = c.outputCtx.createBuffer(1, pcm.byteLength / 2, 24000);
+    const samples = buffer.getChannelData(0);
+    for (let i = 0; i < samples.length; i++)
+      samples[i] = pcm.getInt16(i * 2, true) / 32768;
+    if (c.nextPlay > c.outputCtx.currentTime + 2) {
+      for (const source of c.sources) source.stop();
+      c.sources.clear();
+      c.nextPlay = 0;
+      state("skipped");
+    }
+    const source = c.outputCtx.createBufferSource();
+    source.buffer = buffer;
+    source.connect(c.outputNode);
+    c.sources.add(source);
+    source.onended = () => c.sources.delete(source);
+    const at = Math.max(c.outputCtx.currentTime + 0.03, c.nextPlay);
+    source.start(at);
+    c.nextPlay = at + buffer.duration;
+    c.stage = outgoing ? "playingCable" : "playingPhones";
+    if (outgoing) s.playedOut = true;
+    else s.playedIn = true;
+    paintConnection();
+  };
+  socket.onclose = () => { if (session === s) finish("liveUnavailable"); };
+  socket.onerror = () => { if (session === s) finish("liveUnavailable"); };
+  const stream = input === "tab-audio"
+    ? s.tab
+    : await navigator.mediaDevices.getUserMedia({
+        audio: { deviceId: { exact: input }, echoCancellation: outgoing },
+      });
+  if (session !== s) {
+    if (stream !== s.tab) stream.getTracks().forEach((track) => track.stop());
+    return;
+  }
+  c.stream = stream;
+  stream.getAudioTracks()[0].onended = () => {
+    if (session === s) finish("changed");
+  };
+  c.ctx = new AudioContext({ sampleRate: 16000 });
+  await c.ctx.resume();
+  const source = c.ctx.createMediaStreamSource(stream);
+  const processor = c.ctx.createScriptProcessor(2048, 1, 1);
+  processor.onaudioprocess = (event) => {
+    if (session !== s || socket.readyState !== WebSocket.OPEN) return;
+    const data = event.inputBuffer.getChannelData(0);
+    let energy = 0;
+    const pcm = new Int16Array(data.length);
+    for (let i = 0; i < data.length; i++) {
+      energy += data[i] * data[i];
+      pcm[i] = outgoing && muted ? 0 : Math.max(-32768, Math.min(32767, data[i] * 32768));
+    }
+    const rms = outgoing && muted ? 0 : Math.sqrt(energy / data.length);
+    by(outgoing ? "outMeter" : "inMeter").value = rms;
+    if (!outgoing && rms >= 0.006 && !s.received) {
+      s.received = true;
+      paintConnection();
+    }
+    if (socket.bufferedAmount < 128000) socket.send(pcm.buffer);
+    else state("skipped");
+  };
+  source.connect(processor);
+  processor.connect(c.ctx.destination);
+  c.stage = "liveListening";
+  paintConnection();
 }
 async function channel(s, direction, input, output) {
   const outgoing = direction === "out";
@@ -531,6 +689,13 @@ by("mute").onclick = () => {
   const c = session?.channels[0];
   if (!c) return;
   muted = !muted;
+  if (c.socket) {
+    c.stage = muted ? "micMuted" : "liveListening";
+    by("outMeter").value = 0;
+    by("mute").textContent = t(muted ? "unmute" : "mute");
+    paintConnection();
+    return;
+  }
   if (muted) {
     c.generation++;
     c.stage = "micMuted";
@@ -604,9 +769,9 @@ by("start").onclick = async () => {
     return;
   }
   try {
-    await channel(s, "out", mic, client);
+    await liveChannel(s, "out", mic, client);
     if (session !== s) return;
-    await channel(s, "in", meeting, phones);
+    await liveChannel(s, "in", meeting, phones);
     if (session !== s) return;
     started = Date.now();
     by("empty").hidden = false;

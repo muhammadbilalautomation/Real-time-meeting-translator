@@ -42,7 +42,7 @@ export const copy = {
     offlineChip: "Local service offline",
     checking: "Checking service",
     privacy:
-      "With a Deepgram key, incoming English speech and outgoing English text are sent to Deepgram.",
+      "Live meeting audio goes to Gemini for translation. The key stays protected on this laptop. Free-tier audio may be used to improve Google products.",
     desk: "Meeting studio",
     setupTitle: "Prepare your meeting",
     routes: "Audio devices",
@@ -135,7 +135,7 @@ export const copy = {
     offlineChip: "مقامی سہولت بند ہے",
     checking: "رابطہ جانچ رہے ہیں",
     privacy:
-      "ڈیپ گرام کی چابی موجود ہو تو آنے والی انگریزی آواز اور باہر جانے والا انگریزی متن ڈیپ گرام کو بھیجا جاتا ہے۔",
+      "میٹنگ کی دونوں آوازیں ترجمے کے لیے گوگل کو جاتی ہیں۔ چابی اس لیپ ٹاپ پر محفوظ رہتی ہے۔ مفت سہولت کی آواز گوگل اپنی خدمات بہتر بنانے کے لیے استعمال کر سکتا ہے۔",
     desk: "میٹنگ اسٹوڈیو",
     setupTitle: "میٹنگ تیار کریں",
     routes: "آواز کے آلات",
@@ -187,6 +187,16 @@ export const copy = {
 };
 
 Object.assign(copy.en, {
+  geminiKey: "Gemini live translation key",
+  getKey: "Get a free key from Google AI Studio ↗",
+  saveKey: "Save key on this laptop",
+  keySaved: "Key saved on this laptop. Live translation is ready to connect.",
+  keyFailed: "Could not save the key. Check the local service and try again.",
+  keyMissing: "Add a Gemini key in Settings to start live translation.",
+  liveConnecting: "Connecting live translation…",
+  liveConnected: "Live translation connected",
+  liveUnavailable: "Live translation could not connect. Check your key and internet.",
+  liveListening: "Listening and translating continuously",
   phraseFailed: "This phrase failed. Please repeat it.",
   listenMic: "Waiting for your voice",
   listenTab: "Waiting for the shared tab",
@@ -197,6 +207,16 @@ Object.assign(copy.en, {
   micMuted: "Studio microphone muted",
 });
 Object.assign(copy.ur, {
+  geminiKey: "مسلسل ترجمے کی گوگل چابی",
+  getKey: "گوگل سے مفت چابی حاصل کریں ↗",
+  saveKey: "چابی اس لیپ ٹاپ پر محفوظ کریں",
+  keySaved: "چابی لیپ ٹاپ پر محفوظ ہوگئی۔ مسلسل ترجمہ جوڑا جا سکتا ہے۔",
+  keyFailed: "چابی محفوظ نہیں ہوئی۔ مقامی سہولت دیکھ کر دوبارہ کوشش کریں۔",
+  keyMissing: "مسلسل ترجمہ شروع کرنے کے لیے ترتیبات میں گوگل کی چابی ڈالیں۔",
+  liveConnecting: "مسلسل ترجمہ جوڑ رہے ہیں…",
+  liveConnected: "مسلسل ترجمہ جڑ گیا ہے",
+  liveUnavailable: "ترجمہ جڑ نہیں سکا۔ چابی اور انٹرنیٹ دیکھیں۔",
+  liveListening: "آواز سنتے ہوئے مسلسل ترجمہ ہو رہا ہے",
   phraseFailed: "اس جملے کا ترجمہ نہیں ہو سکا۔ دوبارہ کہیں۔",
   listenMic: "آپ کی آواز کا انتظار ہے",
   listenTab: "میٹنگ کے ٹیب سے آواز کا انتظار ہے",

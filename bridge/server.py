@@ -1,5 +1,8 @@
 """Loopback-only speech bridge. Only the local studio and its private hosted origin can use it."""
 import sys
+import asyncio
+import ctypes
+from ctypes import wintypes
 import webbrowser
 import base64
 import json
@@ -16,6 +19,44 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 ROOT = Path(__file__).resolve().parents[1]
 LOCAL = "http://127.0.0.1:18746"
 ALLOWED = {LOCAL, "https://bilal-meeting-translator.trusteesbotswana7.chatgpt.site"}
+LIVE_KEY_FILE = Path(os.environ.get("LOCALAPPDATA", "")) / "Relay/gemini.dpapi"
+live_ready = threading.Event()
+
+
+class SecretBlob(ctypes.Structure):
+    _fields_ = [("size", wintypes.DWORD), ("data", ctypes.c_void_p)]
+
+
+def save_live_key(key):
+    raw = key.encode("utf-16-le")
+    buffer = ctypes.create_string_buffer(raw)
+    source = SecretBlob(len(raw), ctypes.cast(buffer, ctypes.c_void_p))
+    result = SecretBlob()
+    if not ctypes.windll.crypt32.CryptProtectData(ctypes.byref(source), None, None,
+                                                   None, None, 1, ctypes.byref(result)):
+        raise OSError("Could not protect Gemini key")
+    try:
+        LIVE_KEY_FILE.parent.mkdir(parents=True, exist_ok=True)
+        LIVE_KEY_FILE.write_text(ctypes.string_at(result.data, result.size).hex(), encoding="ascii")
+    finally:
+        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(result.data))
+
+
+def get_live_key():
+    if LIVE_KEY_FILE.is_file():
+        raw = bytes.fromhex(LIVE_KEY_FILE.read_text(encoding="ascii").strip())
+        buffer = ctypes.create_string_buffer(raw)
+        source = SecretBlob(len(raw), ctypes.cast(buffer, ctypes.c_void_p))
+        result = SecretBlob()
+        if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(source), None, None,
+                                                         None, None, 1, ctypes.byref(result)):
+            raise OSError("Could not unlock Gemini key")
+        try:
+            return ctypes.string_at(result.data, result.size).decode("utf-16-le")
+        finally:
+            ctypes.memset(result.data, 0, result.size)
+            ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(result.data))
+    return os.environ.get("GEMINI_API_KEY")
 espeak = os.environ.get("ESPEAK_PATH") or shutil.which("espeak-ng")
 if not espeak:
     candidate = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "eSpeak NG" / "espeak-ng.exe"
@@ -130,7 +171,13 @@ class API(BaseHTTPRequestHandler):
         self.reply(204 if self.allowed() else 403)
     def do_GET(self):
         if not self.allowed():return self.reply(403)
-        if self.path=="/health":return self.reply(200,b'{"ready":true}')
+        if self.path=="/health":
+            try:
+                configured = bool(get_live_key())
+            except (OSError, ValueError):
+                configured = False
+            return self.reply(200,json.dumps({"ready":True,"apiVersion":2,
+                                               "liveReady":configured and live_ready.is_set()}).encode())
         if self.path == "/sound-check.wav":
             try:
                 sample = subprocess.run([espeak, "-v", "en", "--stdout", "Meeting audio test."],
@@ -145,6 +192,18 @@ class API(BaseHTTPRequestHandler):
     def do_POST(self):
         if not self.allowed() or self.headers.get("Origin") not in ALLOWED:return self.reply(403)
         route = urlsplit(self.path)
+        if route.path == "/gemini-key":
+            try:
+                size = int(self.headers.get("Content-Length", "0"))
+                if not 0 < size <= 512:
+                    return self.reply(400)
+                key = json.loads(self.rfile.read(size))["key"].strip()
+                if not 20 <= len(key) <= 256 or not key.isascii() or any(ch.isspace() for ch in key):
+                    return self.reply(400)
+                save_live_key(key)
+            except (KeyError, ValueError, TypeError, OSError):
+                return self.reply(400)
+            return self.reply(200,b'{"saved":true}')
         language = parse_qs(route.query).get("language", ["ur"])[0]
         if language not in ("ur", "hi"):return self.reply(400)
         if route.path not in ("/phrase/in","/phrase/out"):return self.reply(404)
@@ -155,6 +214,9 @@ class API(BaseHTTPRequestHandler):
         except Exception:return self.reply(503,b'{"error":"speech_failed"}')
         self.reply(200,json.dumps(payload).encode())
 if __name__=="__main__":
+    from live import run as run_live
+    threading.Thread(target=lambda: asyncio.run(run_live(get_live_key, live_ready)),
+                     daemon=True, name="live-translation").start()
     with ThreadingHTTPServer(("127.0.0.1",18746),API) as server:
         print("Open "+LOCAL,flush=True)
         if "--open" in sys.argv:

@@ -13,7 +13,13 @@ On Bilal's laptop, double-click the Real Time Meeting Translator desktop shortcu
 3. In the meeting's own audio settings, use the matching cable Output as its microphone. With Meet or Zoom Web, choose headphones as its speaker. Start translation and share only the meeting tab with tab audio enabled. The studio asks Chrome to silence the tab's original audio locally during capture. For Zoom Desktop, use two independent cables. Select the second cable Input as Zoom's speaker and the matching second Output as the return source in the studio.
 4. The connection monitor distinguishes ready devices, waiting for sound, incoming sound detected and translated audio playback. Ask your client to speak and confirm hearing your reply. These indicators reflect audio on the selected routes. The app cannot read the meeting's settings or verify what another person hears.
 
-## Speech and data
+## Live translation and data
+
+The studio now uses two independent Gemini 3.5 Live Translate streams: Urdu/Hindi microphone audio to English speech on the meeting cable, and English meeting audio to Urdu/Hindi speech in headphones. To enable this, create a Gemini API key in Google AI Studio, open Settings, and save it on this laptop. The local bridge protects the key with Windows DPAPI and never sends it to the browser or the repository. The key field is only for entering a replacement key; the saved key is never displayed. The new streaming path is required to start a session. The existing Deepgram key is separate and does not enable Gemini live translation.
+
+The Google model is a preview service. Its free tier has limits and may use submitted audio to improve Google products. Check those terms before translating a client's meeting. The interface's connection monitor confirms local audio routing and provider audio playback, but cannot prove what a remote attendee hears. Test both directions with a second device before a client call.
+
+## Previous phrase engine
 
 The local bridge recognizes Urdu or Hindi with Whisper and translates it to English. English-to-Urdu/Hindi text translation uses Marian. Local speech synthesis uses eSpeak NG. If a Deepgram key is configured in the bridge, incoming English audio goes to Nova-3 and outgoing English text to Aura. Keep provider credentials outside the browser and repository. For a lower-memory English-to-Urdu installation on Windows, convert the cached Helsinki model once using the installed venv's ct2-transformers-converter with --model pointing at the cached snapshot, --quantization int8, --copy_files source.spm target.spm, and --output_dir pointing at %LOCALAPPDATA%/Relay/models/en-ur-int8. The bridge detects this optional copy at runtime. Both directions process short phrases independently. The incoming stream combines everyone on the call.
 
