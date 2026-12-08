@@ -67,7 +67,7 @@ def main():
         subprocess.run([sys.executable,"-m","venv",str(ROOT/".venv")],check=True)
     else:
         repair_runtime(python)
-    probe = subprocess.run([str(python),"-c","import importlib.util as u; assert all(u.find_spec(n) for n in ('torch','transformers','faster_whisper','sentencepiece','sacremoses','websockets','google.genai'))"])
+    probe = subprocess.run([str(python),"-c","import importlib.util as u; assert all(u.find_spec(n) for n in ('websockets','google.genai'))"])
     if probe.returncode:
         subprocess.run([str(python),"-m","pip","install","-r",str(ROOT/"bridge/requirements.txt")],check=True)
     env=os.environ.copy()

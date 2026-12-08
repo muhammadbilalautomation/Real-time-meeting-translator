@@ -21,6 +21,8 @@ The Google model is a preview service. Its free tier has limits and may use subm
 
 ## Previous phrase engine
 
+This endpoint remains for compatibility and is not used by the live studio. Its large local models are not installed automatically on a fresh laptop.
+
 The local bridge recognizes Urdu or Hindi with Whisper and translates it to English. English-to-Urdu/Hindi text translation uses Marian. Local speech synthesis uses eSpeak NG. If a Deepgram key is configured in the bridge, incoming English audio goes to Nova-3 and outgoing English text to Aura. Keep provider credentials outside the browser and repository. For a lower-memory English-to-Urdu installation on Windows, convert the cached Helsinki model once using the installed venv's ct2-transformers-converter with --model pointing at the cached snapshot, --quantization int8, --copy_files source.spm target.spm, and --output_dir pointing at %LOCALAPPDATA%/Relay/models/en-ur-int8. The bridge detects this optional copy at runtime. Both directions process short phrases independently. The incoming stream combines everyone on the call.
 
 Device preferences persist in this browser. Captured audio and transcripts are not saved by the studio. Ending a session releases the capture streams. Reloading clears the transcript.

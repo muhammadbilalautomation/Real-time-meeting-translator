@@ -5,7 +5,7 @@ if (!(Test-Path '.venv/Scripts/python.exe')) {
     if ($LASTEXITCODE) { exit $LASTEXITCODE }
 }
 $python = '.venv/Scripts/python.exe'
-& $python -c "import importlib.util as u, sys; sys.exit(any(u.find_spec(m) is None for m in ('faster_whisper','transformers','sentencepiece','torch','numpy','sacremoses','websockets','google.genai')))"
+& $python -c "import importlib.util as u, sys; sys.exit(any(u.find_spec(m) is None for m in ('websockets','google.genai')))"
 if ($LASTEXITCODE) {
     & $python -m pip install -r bridge/requirements.txt
 }
