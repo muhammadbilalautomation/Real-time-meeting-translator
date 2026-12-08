@@ -488,7 +488,10 @@ async function liveChannel(s, direction, input, output) {
     c.nextPlay = at + buffer.duration;
     c.stage = outgoing ? "playingCable" : "playingPhones";
     if (outgoing) s.playedOut = true;
-    else s.playedIn = true;
+    else {
+      s.received = true;
+      s.playedIn = true;
+    }
     paintConnection();
   };
   socket.onclose = () => { if (session === s) finish("liveUnavailable"); };

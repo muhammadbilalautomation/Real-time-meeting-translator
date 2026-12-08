@@ -1,6 +1,7 @@
 """Two independent, loopback-only Gemini Live Translate audio streams."""
 import asyncio
 import json
+from contextlib import AsyncExitStack
 from urllib.parse import parse_qs, urlsplit
 
 from google import genai
@@ -40,7 +41,18 @@ async def relay(browser, get_key):
         output_audio_transcription=types.AudioTranscriptionConfig(),
     )
     try:
-        async with client.aio.live.connect(model=MODEL, config=config) as session:
+        async with AsyncExitStack() as stack:
+            for attempt in range(2):
+                try:
+                    session = await stack.enter_async_context(
+                        client.aio.live.connect(model=MODEL, config=config)
+                    )
+                except OSError:
+                    if attempt:
+                        raise
+                    await asyncio.sleep(0.75)
+                else:
+                    break
             await browser.send(json.dumps({"type": "ready"}))
 
             async def send_audio():
