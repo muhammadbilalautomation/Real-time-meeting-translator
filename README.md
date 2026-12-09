@@ -6,6 +6,8 @@ Windows meeting audio translation between Urdu or Hindi and English. The interfa
 
 On Bilal's laptop, double-click the Real Time Meeting Translator desktop shortcut. From this repository, double-click Open-Relay.cmd and leave its window open during your call. The launcher opens http://127.0.0.1:18746 when ready. The private hosted interface also needs the local service. A fresh installation needs Python, eSpeak NG with Urdu and Hindi voices, a virtual audio cable and internet access for the initial model downloads. Use desktop Chrome and physical headphones.
 
+The 127.0.0.1 address works only while the local service is running. On this Windows user account, run Install-Startup.ps1 once to start it quietly at sign-in. The desktop shortcut can still start it on demand. If Chrome says the address refused the connection, open the desktop shortcut, wait for the studio, and reload the tab. Disable the startup entry in Windows Startup Apps if you no longer want it at sign-in.
+
 ## Join a call
 
 1. Open the call and select Google Meet, Zoom Web or Zoom Desktop in the studio. Choose your spoken language. The client's language is English.
