@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
 
-from audio_handler import DeviceRef, validate_routes
+from audio_handler import AudioSink, DeviceRef, validate_routes
 from gemini_translator import LiveTranslator
 from speech_gate import SpeechGate
 
@@ -84,6 +84,14 @@ class DesktopLiveTest(unittest.IsolatedAsyncioTestCase):
         frames, ended, started = gate.process(loud)
         self.assertTrue(started)
         self.assertEqual(frames[-1], loud)
+
+    def test_sink_reports_real_audio_only(self):
+        headphones = DeviceRef("audio:4", "Headphones", "Headphones", 48000, 2)
+        sink = AudioSink(headphones, lambda: None)
+        self.assertFalse(sink.push_pcm(bytes(4800)))
+        tone = (np.sin(np.arange(2400) * 2 * np.pi * 440 / 24000) * 3000).astype("<i2")
+        self.assertTrue(sink.push_pcm(tone.tobytes()))
+        self.assertGreater(sink.queued, 0)
 
 
 if __name__ == "__main__":

@@ -58,6 +58,7 @@ class TranslatorApp(ctk.CTk):
         self.channel_state = {"out": "Disconnected", "in": "Disconnected"}
         self.meeting_heard = False
         self.cable_sent = False
+        self.headphones_sent = False
         self.recent_text = {}
         self._build()
         self.after(80, self._drain_events)
@@ -206,6 +207,9 @@ class TranslatorApp(ctk.CTk):
         self.cable_status = self._label(live, "", 12, "#F1C874")
         self._status(self.cable_status, "cable_select")
         self.cable_status.pack(anchor="w", padx=24, pady=3)
+        self.headphone_status = self._label(live, "", 12, "#F1C874")
+        self._status(self.headphone_status, "headphone_waiting")
+        self.headphone_status.pack(anchor="w", padx=24, pady=3)
         self._label(live, "", 11, MUTED, key="mic_unverified").pack(anchor="w", padx=24, pady=(1, 3))
         self.start_button = ctk.CTkButton(live, text=self._t("start"), height=52,
                                           fg_color="#39C8A4", hover_color="#2BA687",
@@ -220,6 +224,8 @@ class TranslatorApp(ctk.CTk):
         self.client_button.pack(fill="x", padx=24, pady=5)
         self._localize(ctk.CTkButton(live, text="", height=37,
                       fg_color="#25384E", command=self._test_cable), "test_tone").pack(fill="x", padx=24, pady=(16, 5))
+        self._localize(ctk.CTkButton(live, text="", height=37,
+                      fg_color="#25384E", command=self._test_headphones), "test_headphones").pack(fill="x", padx=24, pady=5)
         self._localize(ctk.CTkButton(live, text="", height=37,
                       fg_color="#25384E", command=self._show_setup), "setup_guide").pack(fill="x", padx=24, pady=5)
         self._label(live, "", 12, MUTED, key="call_hint").pack(anchor="w", padx=24, pady=(18, 12))
@@ -322,6 +328,7 @@ class TranslatorApp(ctk.CTk):
             validate_routes(mic, cable, meeting, headphones)
             self.meeting_heard = False
             self.cable_sent = False
+            self.headphones_sent = False
             self.recent_text.clear()
             self.english_sink = AudioSink(cable, lambda: self.events.put(("lag", "out")))
             self.urdu_sink = AudioSink(headphones, lambda: self.events.put(("lag", "in")))
@@ -353,10 +360,13 @@ class TranslatorApp(ctk.CTk):
     def _play_audio(self, direction, pcm):
         sink = self.english_sink if direction == "out" else self.urdu_sink
         if sink:
-            sink.push_pcm(pcm)
-            if direction == "out" and not self.cable_sent and any(pcm):
+            accepted = sink.push_pcm(pcm)
+            if direction == "out" and not self.cable_sent and accepted:
                 self.cable_sent = True
                 self.events.put(("cable_audio",))
+            if direction == "in" and not self.headphones_sent and accepted:
+                self.headphones_sent = True
+                self.events.put(("headphone_audio",))
 
     def _capture_meeting(self, pcm):
         if self.translator:
@@ -390,6 +400,35 @@ class TranslatorApp(ctk.CTk):
                 self.events.put(("test_tone",))
             except Exception as exc:
                 self.events.put(("error", f"Cable test failed: {exc}"))
+            finally:
+                if temporary:
+                    temporary.stop()
+
+        threading.Thread(target=play, daemon=True).start()
+
+    def _test_headphones(self):
+        try:
+            device = self._selected("headphones")
+        except Exception as exc:
+            messagebox.showerror(self._t("headphone_test_title"), str(exc))
+            return
+
+        def play():
+            temporary = None
+            try:
+                sink = self.urdu_sink
+                if sink is None:
+                    temporary = AudioSink(device, lambda: None)
+                    temporary.start()
+                    sink = temporary
+                samples = np.arange(12000, dtype=np.float32)
+                envelope = np.sin(np.pi * samples / 12000) ** 2
+                tone = np.sin(2 * np.pi * 660 * samples / 24000) * envelope * 0.16 * 32767
+                sink.push_pcm(tone.astype("<i2").tobytes())
+                time.sleep(0.8)
+                self.events.put(("headphone_tone",))
+            except Exception as exc:
+                self.events.put(("error", f"Headphone test failed: {exc}"))
             finally:
                 if temporary:
                     temporary.stop()
@@ -450,6 +489,7 @@ class TranslatorApp(ctk.CTk):
         self.channel_state = {"out": "Disconnected", "in": "Disconnected"}
         self.meeting_heard = False
         self.cable_sent = False
+        self.headphones_sent = False
         if not self.winfo_exists():
             return
         self.test_key_button.configure(state="normal")
@@ -457,6 +497,7 @@ class TranslatorApp(ctk.CTk):
         self._refresh_channel_labels()
         self._status(self.meeting_status, "meeting_not_connected", color=MUTED)
         self._status(self.cable_status, "cable_select", color="#F1C874")
+        self._status(self.headphone_status, "headphone_waiting", color="#F1C874")
         self._status(self.global_status, "not_connected", color=MUTED)
         self.start_button.configure(text=self._t("start"), fg_color="#39C8A4",
                                     hover_color="#2BA687", text_color="#06171B")
@@ -536,8 +577,12 @@ class TranslatorApp(ctk.CTk):
                     self._status(self.meeting_status, "meeting_audio", color=TEAL)
                 elif kind == "cable_audio" and self.running:
                     self._status(self.cable_status, "cable_sent", color=TEAL)
+                elif kind == "headphone_audio" and self.running:
+                    self._status(self.headphone_status, "headphone_sent", color=TEAL)
                 elif kind == "test_tone":
                     self._status(self.cable_status, "cable_tone", color=TEAL)
+                elif kind == "headphone_tone":
+                    self._status(self.headphone_status, "headphone_tone", color=TEAL)
                 elif kind == "key_test":
                     self.test_key_button.configure(state="normal")
                     self.start_button.configure(state="normal")

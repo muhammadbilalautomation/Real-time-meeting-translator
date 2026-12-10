@@ -233,16 +233,16 @@ class AudioSink:
                                       dtype="float32", blocksize=0, callback=callback)
         self.stream.start()
 
-    def push_pcm(self, pcm: bytes) -> None:
+    def push_pcm(self, pcm: bytes) -> bool:
         if len(pcm) < 2 or len(pcm) % 2:
-            return
+            return False
         samples = np.frombuffer(pcm, dtype="<i2")
         if not np.any(samples):
-            return  # The provider often streams many seconds of zero-filled audio.
+            return False  # The provider often streams many seconds of zero-filled audio.
         floating = samples.astype(np.float32) / 32768
         converted = self.resampler.resample_chunk(floating)
         if not converted.size:
-            return
+            return False
         with self.lock:
             if self.queued > self.device.rate * 2:
                 self.chunks.clear()
@@ -250,6 +250,7 @@ class AudioSink:
                 self.on_lag()
             self.chunks.append(converted)
             self.queued += len(converted)
+        return True
 
     def stop(self) -> None:
         if self.stream:
