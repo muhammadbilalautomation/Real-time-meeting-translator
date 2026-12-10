@@ -47,6 +47,18 @@ def sound_devices() -> tuple[list[DeviceRef], list[DeviceRef]]:
     return inputs, outputs
 
 
+def current_audio_route(selected: DeviceRef, available: list[DeviceRef]) -> DeviceRef:
+    """Resolve a displayed device again because Windows may renumber it."""
+    if not selected.route.startswith("audio:"):
+        return selected
+    match = next((device for device in available if device.label == selected.label), None)
+    if match is None:
+        raise ValueError(
+            f"{selected.name} is no longer available. Reconnect it, then press Refresh devices."
+        )
+    return match
+
+
 def meeting_applications() -> list[DeviceRef]:
     results: list[DeviceRef] = []
     seen: set[int] = set()

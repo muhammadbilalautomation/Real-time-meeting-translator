@@ -9,7 +9,7 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
 
-from audio_handler import AudioSink, DeviceRef, validate_routes
+from audio_handler import AudioSink, DeviceRef, current_audio_route, validate_routes
 from gemini_translator import LiveTranslator
 from speech_gate import SpeechGate
 
@@ -68,6 +68,13 @@ class DesktopLiveTest(unittest.IsolatedAsyncioTestCase):
         meeting = DeviceRef("audio:3", "Cable A Out", "CABLE-A Output (VB-Audio Cable A)", 48000, 1)
         headphones = DeviceRef("audio:4", "Headphones", "Headphones", 48000, 2)
         validate_routes(mic, cable, meeting, headphones)
+
+    def test_audio_device_is_resolved_after_windows_renumbers_it(self):
+        selected = DeviceRef("audio:24", "Realtek mic · WASAPI", "Realtek mic", 48000, 2)
+        current = DeviceRef("audio:22", "Realtek mic · WASAPI", "Realtek mic", 48000, 2)
+        self.assertEqual(current_audio_route(selected, [current]), current)
+        with self.assertRaisesRegex(ValueError, "Refresh devices"):
+            current_audio_route(selected, [])
 
     def test_speech_gate_stops_idle_audio_and_resumes(self):
         gate = SpeechGate()

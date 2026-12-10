@@ -9,8 +9,9 @@ from tkinter import messagebox
 
 import customtkinter as ctk
 import numpy as np
+import sounddevice as sd
 
-from audio_handler import (AudioSink, MeetingCapture, MicrophoneCapture,
+from audio_handler import (AudioSink, MeetingCapture, MicrophoneCapture, current_audio_route,
                            meeting_applications, sound_devices, validate_routes)
 from gemini_translator import LiveTranslator, MODEL
 from gemini_connection import verify_connection
@@ -385,6 +386,11 @@ class TranslatorApp(ctk.CTk):
                 raise ValueError(self._t("vapi_voice_first"))
             mic, cable, meeting, headphones = [self._selected(k) for k in
                                                 ("mic", "cable", "meeting", "headphones")]
+            current_inputs, current_outputs = sound_devices()
+            mic = current_audio_route(mic, current_inputs)
+            cable = current_audio_route(cable, current_outputs)
+            meeting = current_audio_route(meeting, current_inputs)
+            headphones = current_audio_route(headphones, current_outputs)
             validate_routes(mic, cable, meeting, headphones)
             self.meeting_heard = False
             self.cable_sent = False
@@ -417,7 +423,12 @@ class TranslatorApp(ctk.CTk):
             self._status(self.global_status, "both_connecting", color="#F1C874")
         except Exception as exc:
             self._stop()
-            messagebox.showerror(self._t("cannot_start"), str(exc))
+            if isinstance(exc, sd.PortAudioError):
+                detail = self._t("device_changed", error=str(exc))
+                self.refresh_devices()
+            else:
+                detail = str(exc)
+            messagebox.showerror(self._t("cannot_start"), detail)
 
     def _play_audio(self, direction, pcm):
         sink = self.english_sink if direction == "out" else self.urdu_sink
