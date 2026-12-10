@@ -162,6 +162,7 @@ function paintConnection() {
     by(direction + "Stage").textContent = channel ? t(channel.stage) : "";
   }
   const states = [key];
+  if (session?.originalAudioMuted === false) states.push("originalAudioWarning");
   if (session?.playedOut) states.push("sent");
   if (session?.playedIn) states.push("translated");
   by("connection").textContent = states.map(t).join(" · ");
@@ -450,18 +451,22 @@ async function liveChannel(s, direction, input, output) {
       try { packet = JSON.parse(event.data); } catch { return; }
       if (packet.type === "error") {
         finish("liveUnavailable");
-      } else if (packet.type === "transcript" && packet.text?.trim()) {
-        if (!c.line || c.line.textContent.length > 250) {
-          c.line = document.createElement("li");
+      } else if ((packet.type === "transcript" || packet.type === "source_transcript") && packet.text?.trim()) {
+        const sourceText = packet.type === "source_transcript";
+        const lineKey = sourceText ? "sourceLine" : "line";
+        if (!c[lineKey] || c[lineKey].textContent.length > 250) {
+          c[lineKey] = document.createElement("li");
           const label = document.createElement("small");
-          label.textContent = outgoing
-            ? by("spoken").selectedOptions[0].text + " → English"
-            : "English → " + by("spoken").selectedOptions[0].text;
-          c.line.append(label);
-          by("lines").append(c.line);
+          label.textContent = sourceText
+            ? t("modelHeard") + " · " + (outgoing ? by("spoken").selectedOptions[0].text : "English")
+            : outgoing
+              ? by("spoken").selectedOptions[0].text + " → English"
+              : "English → " + by("spoken").selectedOptions[0].text;
+          c[lineKey].append(label);
+          by("lines").append(c[lineKey]);
           by("empty").hidden = true;
         }
-        c.line.append(document.createTextNode(packet.text + " "));
+        c[lineKey].append(document.createTextNode(packet.text + " "));
         by("lines").scrollTop = by("lines").scrollHeight;
       }
       return;
@@ -470,8 +475,12 @@ async function liveChannel(s, direction, input, output) {
     const pcm = new DataView(event.data);
     const buffer = c.outputCtx.createBuffer(1, pcm.byteLength / 2, 24000);
     const samples = buffer.getChannelData(0);
-    for (let i = 0; i < samples.length; i++)
+    let hasSound = false;
+    for (let i = 0; i < samples.length; i++) {
       samples[i] = pcm.getInt16(i * 2, true) / 32768;
+      if (samples[i] !== 0) hasSound = true;
+    }
+    if (!hasSound) return;
     if (c.nextPlay > c.outputCtx.currentTime + 2) {
       for (const source of c.sources) source.stop();
       c.sources.clear();
@@ -757,6 +766,8 @@ by("start").onclick = async () => {
         return;
       }
       s.tab = shared;
+      s.originalAudioMuted =
+        shared.getAudioTracks()[0]?.getSettings().suppressLocalAudioPlayback === true;
     }
   } catch {
     if (session === s) finish("tabRequired");

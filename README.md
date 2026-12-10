@@ -19,6 +19,8 @@ The 127.0.0.1 address works only while the local service is running. On this Win
 
 The studio now uses two independent Gemini 3.5 Live Translate streams: Urdu/Hindi microphone audio to English speech on the meeting cable, and English meeting audio to Urdu/Hindi speech in headphones. To enable this, create a Gemini API key in Google AI Studio, open Settings, and save it on this laptop. The local bridge protects the key with Windows DPAPI and never sends it to the browser or the repository. The key field is only for entering a replacement key; the saved key is never displayed. The new streaming path is required to start a session. The existing Deepgram key is separate and does not enable Gemini live translation.
 
+The bridge keeps receiving after each translated turn; the browser skips silent provider audio so it does not queue needless playback. The transcript shows both the model's source words and its translation, which helps locate missed words. If Chrome cannot confirm that tab capture suppresses the original meeting audio, the connection monitor warns that the original may still play. Gemini 3.5 Live Translate can take several seconds and may change the synthesized voice; this version does not offer a male/female voice selector. The live studio needs a fresh meeting test after any change.
+
 The Google model is a preview service. Its free tier has limits and may use submitted audio to improve Google products. Check those terms before translating a client's meeting. The interface's connection monitor confirms local audio routing and provider audio playback, but cannot prove what a remote attendee hears. Test both directions with a second device before a client call.
 
 ## Previous phrase engine

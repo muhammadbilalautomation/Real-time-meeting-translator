@@ -64,26 +64,35 @@ async def relay(browser, get_key):
                     )
 
             async def receive_audio():
-                async for response in session.receive():
-                    content = response.server_content
-                    if not content:
-                        continue
-                    if content.output_transcription and content.output_transcription.text:
-                        await browser.send(json.dumps({
-                            "type": "transcript", "text": content.output_transcription.text
-                        }))
-                    if content.model_turn:
-                        for part in content.model_turn.parts:
-                            if part.inline_data and isinstance(part.inline_data.data, bytes):
-                                await browser.send(part.inline_data.data)
+                # The SDK's receive() iterator ends after each translated turn,
+                # while the meeting and its audio stream must continue.
+                while True:
+                    async for response in session.receive():
+                        content = response.server_content
+                        if not content:
+                            continue
+                        if content.input_transcription and content.input_transcription.text:
+                            await browser.send(json.dumps({
+                                "type": "source_transcript", "text": content.input_transcription.text
+                            }))
+                        if content.output_transcription and content.output_transcription.text:
+                            await browser.send(json.dumps({
+                                "type": "transcript", "text": content.output_transcription.text
+                            }))
+                        if content.model_turn:
+                            for part in content.model_turn.parts:
+                                if part.inline_data and isinstance(part.inline_data.data, bytes):
+                                    await browser.send(part.inline_data.data)
 
             tasks = [asyncio.create_task(send_audio()), asyncio.create_task(receive_audio())]
-            done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            for task in pending:
-                task.cancel()
-            await asyncio.gather(*pending, return_exceptions=True)
-            for task in done:
-                task.result()
+            try:
+                done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    task.result()
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
     except Exception as exc:
         # Never send credentials or provider exception bodies to the browser.
         print(f"Live {direction} stream failed: {type(exc).__name__}", flush=True)

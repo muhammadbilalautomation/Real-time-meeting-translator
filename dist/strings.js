@@ -187,6 +187,8 @@ export const copy = {
 };
 
 Object.assign(copy.en, {
+  modelHeard: "Model heard",
+  originalAudioWarning: "Original meeting audio may still play in your headphones",
   geminiKey: "Gemini live translation key",
   getKey: "Get a free key from Google AI Studio ↗",
   saveKey: "Save key on this laptop",
@@ -207,6 +209,8 @@ Object.assign(copy.en, {
   micMuted: "Studio microphone muted",
 });
 Object.assign(copy.ur, {
+  modelHeard: "ماڈل نے سنا",
+  originalAudioWarning: "میٹنگ کی اصل آواز بھی ہیڈفون میں آ سکتی ہے",
   geminiKey: "مسلسل ترجمے کی گوگل چابی",
   getKey: "گوگل سے مفت چابی حاصل کریں ↗",
   saveKey: "چابی اس لیپ ٹاپ پر محفوظ کریں",
