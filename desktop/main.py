@@ -14,8 +14,11 @@ from audio_handler import (AudioSink, MeetingCapture, MicrophoneCapture,
                            meeting_applications, sound_devices, validate_routes)
 from gemini_translator import LiveTranslator, MODEL
 from gemini_connection import verify_connection
-from key_store import load_key, save_key
+from key_store import VAPI_KEY_FILE, load_key, save_key
 from localization import STRINGS, load_language, save_language
+from test_speech import spoken_test_pcm
+from vapi_config import load_voice, save_voice
+from vapi_translator import VapiTranslator
 
 
 ctk.set_appearance_mode("dark")
@@ -59,6 +62,7 @@ class TranslatorApp(ctk.CTk):
         self.meeting_heard = False
         self.cable_sent = False
         self.headphones_sent = False
+        self.vapi_provider, self.vapi_voice_id = load_voice()
         self.recent_text = {}
         self._build()
         self.after(80, self._drain_events)
@@ -189,6 +193,42 @@ class TranslatorApp(ctk.CTk):
         self._status(self.key_status, "key_intro")
         self.key_status.grid(row=4, column=0, columnspan=2, sticky="w", padx=24, pady=(0, 17))
 
+        vapi = self._card(page)
+        vapi.grid(row=3, column=0, columnspan=2, sticky="ew", padx=34, pady=8)
+        vapi.grid_columnconfigure(0, weight=1)
+        self._label(vapi, "", 18, TEXT, "bold", key="vapi_title").grid(
+            row=0, column=0, sticky="w", padx=24, pady=(18, 3))
+        self._label(vapi, "", 12, MUTED, key="vapi_explain").grid(
+            row=1, column=0, columnspan=2, sticky="w", padx=24, pady=(0, 10))
+        self.mode_menu = ctk.CTkOptionMenu(
+            vapi, values=["Gemini voice", "Vapi + Gemini"], width=190,
+            fg_color="#203248", button_color="#314A63")
+        self.mode_menu.grid(row=0, column=1, sticky="e", padx=24, pady=(18, 3))
+        self.mode_menu.set("Gemini voice")
+        self.vapi_key_entry = ctk.CTkEntry(vapi, placeholder_text=self._t("vapi_key_placeholder"),
+                                           show="•", height=38, fg_color="#0C1725", border_color=LINE)
+        self.vapi_key_entry.grid(row=2, column=0, sticky="ew", padx=(24, 8), pady=5)
+        self.vapi_provider_menu = ctk.CTkOptionMenu(
+            vapi, values=["ElevenLabs via Vapi", "Vapi voice"], width=190,
+            fg_color="#203248", button_color="#314A63")
+        self.vapi_provider_menu.grid(row=2, column=1, sticky="e", padx=24, pady=5)
+        self.vapi_provider_menu.set("ElevenLabs via Vapi" if self.vapi_provider == "11labs" else "Vapi voice")
+        self.vapi_voice_entry = ctk.CTkEntry(vapi, placeholder_text=self._t("vapi_voice_placeholder"),
+                                             height=38, fg_color="#0C1725", border_color=LINE)
+        self.vapi_voice_entry.grid(row=3, column=0, sticky="ew", padx=(24, 8), pady=5)
+        if self.vapi_voice_id:
+            self.vapi_voice_entry.insert(0, self.vapi_voice_id)
+        self._localize(ctk.CTkButton(vapi, text="", width=190, height=38,
+                      fg_color="#226B64", hover_color="#2B897F", command=self._save_vapi),
+                      "vapi_save").grid(row=3, column=1, sticky="e", padx=24, pady=5)
+        self.vapi_status = self._label(vapi, "", 11, MUTED)
+        try:
+            vapi_ready = bool(load_key(VAPI_KEY_FILE) and self.vapi_voice_id)
+        except Exception:
+            vapi_ready = False
+        self._status(self.vapi_status, "vapi_saved" if vapi_ready else "vapi_needed")
+        self.vapi_status.grid(row=4, column=0, columnspan=2, sticky="w", padx=24, pady=(2, 17))
+
         live = self._card(page)
         live.grid(row=1, column=1, rowspan=2, sticky="nsew", padx=(10, 34), pady=8)
         self._label(live, "", 20, TEXT, "bold", key="live_session").pack(anchor="w", padx=24, pady=(22, 4))
@@ -231,7 +271,7 @@ class TranslatorApp(ctk.CTk):
         self._label(live, "", 12, MUTED, key="call_hint").pack(anchor="w", padx=24, pady=(18, 12))
 
         transcript = self._card(page)
-        transcript.grid(row=3, column=0, columnspan=2, sticky="nsew", padx=34, pady=(10, 24))
+        transcript.grid(row=4, column=0, columnspan=2, sticky="nsew", padx=34, pady=(10, 24))
         transcript.grid_columnconfigure(0, weight=1)
         transcript.grid_columnconfigure(1, weight=1)
         self._label(transcript, "", 19, TEXT, "bold", key="subtitles").grid(
@@ -287,6 +327,22 @@ class TranslatorApp(ctk.CTk):
         except Exception as exc:
             messagebox.showerror(self._t("api_key_title"), str(exc))
 
+    def _save_vapi(self):
+        try:
+            key = self.vapi_key_entry.get().strip()
+            if key:
+                save_key(key, VAPI_KEY_FILE)
+                self.vapi_key_entry.delete(0, "end")
+            if not load_key(VAPI_KEY_FILE):
+                raise ValueError(self._t("vapi_key_first"))
+            provider = "11labs" if self.vapi_provider_menu.get() == "ElevenLabs via Vapi" else "vapi"
+            voice_id = self.vapi_voice_entry.get().strip()
+            save_voice(provider, voice_id)
+            self.vapi_provider, self.vapi_voice_id = provider, voice_id
+            self._status(self.vapi_status, "vapi_saved", color=TEAL)
+        except Exception as exc:
+            messagebox.showerror(self._t("api_key_title"), str(exc))
+
     def _test_gemini(self):
         if self.running or self.test_key_button.cget("state") == "disabled":
             return
@@ -320,9 +376,13 @@ class TranslatorApp(ctk.CTk):
 
     def _start(self):
         try:
-            key = load_key()
+            use_vapi = self.mode_menu.get() == "Vapi + Gemini"
+            key = load_key(VAPI_KEY_FILE) if use_vapi else load_key()
             if not key:
-                raise ValueError(self._t("key_first"))
+                raise ValueError(self._t("vapi_key_first" if use_vapi else "key_first"))
+            provider, voice_id = load_voice() if use_vapi else ("", "")
+            if use_vapi and not voice_id:
+                raise ValueError(self._t("vapi_voice_first"))
             mic, cable, meeting, headphones = [self._selected(k) for k in
                                                 ("mic", "cable", "meeting", "headphones")]
             validate_routes(mic, cable, meeting, headphones)
@@ -334,10 +394,12 @@ class TranslatorApp(ctk.CTk):
             self.urdu_sink = AudioSink(headphones, lambda: self.events.put(("lag", "in")))
             self.english_sink.start()
             self.urdu_sink.start()
-            self.translator = LiveTranslator(
-                key, lambda d, s: self.events.put(("status", d, s)),
-                lambda d, role, text: self.events.put(("text", d, role, text)),
-                self._play_audio)
+            callbacks = (lambda d, s: self.events.put(("status", d, s)),
+                         lambda d, role, text: self.events.put(("text", d, role, text)),
+                         self._play_audio)
+            self.translator = (VapiTranslator(key, provider, voice_id, *callbacks)
+                               if use_vapi else LiveTranslator(key, *callbacks))
+            self.using_vapi = use_vapi
             self.translator.start()
             self.mic_capture = MicrophoneCapture(mic, lambda pcm: self.translator.offer_audio("out", pcm))
             self.meeting_capture = MeetingCapture(
@@ -392,11 +454,9 @@ class TranslatorApp(ctk.CTk):
                     temporary = AudioSink(device, lambda: None)
                     temporary.start()
                     sink = temporary
-                samples = np.arange(9600, dtype=np.float32)
-                envelope = np.sin(np.pi * samples / 9600) ** 2
-                tone = (np.sin(2 * np.pi * 523.25 * samples / 24000) * envelope * 0.12 * 32767)
-                sink.push_pcm(tone.astype("<i2").tobytes())
-                time.sleep(0.7)
+                speech = spoken_test_pcm()
+                sink.push_pcm(speech)
+                time.sleep(len(speech) / 48000 + 0.3)
                 self.events.put(("test_tone",))
             except Exception as exc:
                 self.events.put(("error", f"Cable test failed: {exc}"))
@@ -506,7 +566,8 @@ class TranslatorApp(ctk.CTk):
         for direction, widget, label in (("out", self.out_status, "out_state"),
                                          ("in", self.in_status, "in_state")):
             state = self.channel_state[direction]
-            state_key = "reconnecting" if state.startswith("Reconnecting") else state.lower()
+            state_key = "reconnecting" if state.startswith("Reconnecting") else (
+                "error" if state.startswith("Error") else state.lower())
             self._status(widget, label,
                          color=TEAL if state == "Connected" else MUTED if state == "Disconnected" else "#F1C874",
                          state=self._t(state_key))
@@ -561,12 +622,20 @@ class TranslatorApp(ctk.CTk):
                         self._status(self.meeting_status, "meeting_open", color="#F1C874")
                 elif kind == "status" and self.running:
                     _, direction, state = event
+                    if direction == "both":
+                        for name in self.channel_state:
+                            self.channel_state[name] = state
+                        self._refresh_channel_labels()
+                        self._status(self.global_status, "vapi_failed" if state == "Error" else "not_connected",
+                                     color="#FFAB99" if state == "Error" else MUTED)
+                        continue
                     if direction in self.channel_state:
                         self.channel_state[direction] = state
                         self._refresh_channel_labels()
                     if all(s == "Connected" for s in self.channel_state.values()):
                         self._status(self.global_status, "both_connected", color=TEAL)
-                        self._status(self.key_status, "key_connected", color=TEAL)
+                        self._status(self.vapi_status if getattr(self, "using_vapi", False) else self.key_status,
+                                     "vapi_connected" if getattr(self, "using_vapi", False) else "key_connected", color=TEAL)
                     else:
                         self._status(self.global_status, "both_waiting", color="#F1C874")
                 elif kind == "text" and self.running:
