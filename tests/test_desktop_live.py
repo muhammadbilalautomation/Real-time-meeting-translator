@@ -1,6 +1,7 @@
 """Desktop stream keeps translating after the provider ends a spoken turn."""
 
 import asyncio
+import numpy as np
 import sys
 import unittest
 from pathlib import Path
@@ -10,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "desktop"))
 
 from audio_handler import DeviceRef, validate_routes
 from gemini_translator import LiveTranslator
+from speech_gate import SpeechGate
 
 
 class FakeSession:
@@ -59,6 +61,29 @@ class DesktopLiveTest(unittest.IsolatedAsyncioTestCase):
         headphones = DeviceRef("audio:4", "Headphones", "Headphones", 48000, 2)
         with self.assertRaises(ValueError):
             validate_routes(mic, cable, meeting, headphones)
+
+    def test_independent_return_cable_is_allowed(self):
+        mic = DeviceRef("audio:1", "Mic", "Microphone", 48000, 1)
+        cable = DeviceRef("audio:2", "Cable In", "CABLE Input (VB-Audio Virtual Cable)", 48000, 2)
+        meeting = DeviceRef("audio:3", "Cable A Out", "CABLE-A Output (VB-Audio Cable A)", 48000, 1)
+        headphones = DeviceRef("audio:4", "Headphones", "Headphones", 48000, 2)
+        validate_routes(mic, cable, meeting, headphones)
+
+    def test_speech_gate_stops_idle_audio_and_resumes(self):
+        gate = SpeechGate()
+        silent = bytes(3200)
+        loud = np.full(1600, 1200, dtype="<i2").tobytes()
+        for _ in range(4):
+            self.assertEqual(gate.process(silent), ([], False, False))
+        frames, ended, started = gate.process(loud)
+        self.assertTrue(started)
+        self.assertFalse(ended)
+        self.assertEqual(frames[-1], loud)
+        endings = sum(gate.process(silent)[1] for _ in range(20))
+        self.assertEqual(endings, 1)
+        frames, ended, started = gate.process(loud)
+        self.assertTrue(started)
+        self.assertEqual(frames[-1], loud)
 
 
 if __name__ == "__main__":

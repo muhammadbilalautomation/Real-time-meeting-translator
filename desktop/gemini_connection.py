@@ -5,16 +5,21 @@ import asyncio
 from google import genai
 from google.genai import types
 
-from gemini_translator import MODEL
+from gemini_translator import MODEL, VOICE
 
 
 async def _connect(key: str) -> None:
-    client = genai.Client(api_key=key)
+    client = genai.Client(api_key=key, http_options={"api_version": "v1beta"})
     try:
         config = types.LiveConnectConfig(
             response_modalities=[types.Modality.AUDIO],
             translation_config=types.TranslationConfig(
                 target_language_code="en", echo_target_language=False
+            ),
+            speech_config=types.SpeechConfig(
+                voice_config=types.VoiceConfig(
+                    prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICE)
+                )
             ),
         )
         async with client.aio.live.connect(model=MODEL, config=config):

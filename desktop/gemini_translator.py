@@ -6,11 +6,13 @@ from typing import Callable
 
 from google import genai
 from google.genai import types
+from speech_gate import SpeechGate
 
 
 # Dedicated translation model: generic Flash chat models do not provide the
 # same simultaneous speech-to-speech translation configuration.
-MODEL = "gemini-3.5-live-translate-preview"
+MODEL = "gemini-4-live-translate"
+VOICE = "Charon"
 INSTRUCTIONS = {
     "out": (
         "You are translating one speaker in a live freelance client meeting. "
@@ -69,8 +71,6 @@ class LiveTranslator:
         loop = self.loop
         if not loop or direction not in ("out", "in") or not pcm:
             return
-        if self.muted[direction]:
-            pcm = bytes(len(pcm))
         try:
             loop.call_soon_threadsafe(self._put_audio, direction, pcm)
         except RuntimeError:
@@ -100,19 +100,28 @@ class LiveTranslator:
         target = "en" if direction == "out" else "ur"
         retry = 0
         while not self.stop_event.is_set():
-            client = genai.Client(api_key=self.key)
+            client = genai.Client(api_key=self.key, http_options={"api_version": "v1beta"})
             config = types.LiveConnectConfig(
                 response_modalities=[types.Modality.AUDIO],
                 translation_config=types.TranslationConfig(
                     target_language_code=target, echo_target_language=False
                 ),
                 system_instruction=INSTRUCTIONS[direction],
+                speech_config=types.SpeechConfig(
+                    voice_config=types.VoiceConfig(
+                        prebuilt_voice_config=types.PrebuiltVoiceConfig(voice_name=VOICE)
+                    )
+                ),
                 input_audio_transcription=types.AudioTranscriptionConfig(),
                 output_audio_transcription=types.AudioTranscriptionConfig(),
             )
             try:
                 self.on_status(direction, "Connecting")
                 async with client.aio.live.connect(model=MODEL, config=config) as session:
+                    # Captured frames from an earlier socket must never play again.
+                    queue = self.queues[direction]
+                    while not queue.empty():
+                        queue.get_nowait()
                     retry = 0
                     self.on_status(direction, "Connected")
                     jobs = [asyncio.create_task(self._send(session, direction)),
@@ -141,13 +150,22 @@ class LiveTranslator:
 
     async def _send(self, session, direction: str) -> None:
         queue = self.queues[direction]
+        gate = SpeechGate()
         while True:
             pcm = await queue.get()
             if len(pcm) % 2 or len(pcm) > 32768:
                 continue
-            await session.send_realtime_input(
-                audio=types.Blob(data=pcm, mime_type="audio/pcm;rate=16000")
-            )
+            if self.muted[direction]:
+                if gate.flush():
+                    await session.send_realtime_input(audio_stream_end=True)
+                continue
+            frames, stream_end, _ = gate.process(pcm)
+            for frame in frames:
+                await session.send_realtime_input(
+                    audio=types.Blob(data=frame, mime_type="audio/pcm;rate=16000")
+                )
+            if stream_end:
+                await session.send_realtime_input(audio_stream_end=True)
 
     async def _receive(self, session, direction: str) -> None:
         # google-genai receive() finishes after each translated turn.

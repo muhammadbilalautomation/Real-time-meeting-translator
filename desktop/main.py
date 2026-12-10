@@ -58,6 +58,7 @@ class TranslatorApp(ctk.CTk):
         self.channel_state = {"out": "Disconnected", "in": "Disconnected"}
         self.meeting_heard = False
         self.cable_sent = False
+        self.recent_text = {}
         self._build()
         self.after(80, self._drain_events)
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -321,6 +322,7 @@ class TranslatorApp(ctk.CTk):
             validate_routes(mic, cable, meeting, headphones)
             self.meeting_heard = False
             self.cable_sent = False
+            self.recent_text.clear()
             self.english_sink = AudioSink(cable, lambda: self.events.put(("lag", "out")))
             self.urdu_sink = AudioSink(headphones, lambda: self.events.put(("lag", "in")))
             self.english_sink.start()
@@ -469,6 +471,15 @@ class TranslatorApp(ctk.CTk):
                          state=self._t(state_key))
 
     def _append_text(self, direction, role, content):
+        content = content.strip()
+        if not content:
+            return
+        marker_key = (direction, role)
+        previous = self.recent_text.get(marker_key)
+        now = time.monotonic()
+        if previous and previous[0] == content and now - previous[1] < 5:
+            return
+        self.recent_text[marker_key] = (content, now)
         box = self.out_text if direction == "out" else self.in_text
         marker = self._t("heard" if role == "source" else "translation")
         box.configure(state="normal")
@@ -494,6 +505,8 @@ class TranslatorApp(ctk.CTk):
                     safe_inputs = [d for d in self.inputs if
                                    (not selected_mic or d.route != selected_mic.route)
                                    and "vb-audio virtual cable" not in d.name.lower()]
+                    # A/B are independent return cables; the base CABLE Output
+                    # is already used as the meeting microphone.
                     self._set_options("meeting", self.apps + safe_inputs,
                                       lambda d: "chrome" in d.name.lower())
                     physical_outputs = [d for d in self.outputs if "cable" not in d.name.lower()]

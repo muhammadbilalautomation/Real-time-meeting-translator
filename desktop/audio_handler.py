@@ -98,10 +98,23 @@ def validate_routes(mic: DeviceRef, cable: DeviceRef, meeting: DeviceRef,
     if "cable" not in cable.name.lower() and "virtual" not in cable.name.lower():
         raise ValueError("Send English to a virtual cable output such as CABLE Input.")
     if meeting.route.startswith("audio:"):
-        if meeting.name.lower() == cable.name.lower().replace("input", "output"):
+        output_name = cable.name.lower()
+        input_name = meeting.name.lower()
+        # VB-CABLE's Input/Output endpoints are one route, even though Windows
+        # lists them as two devices. CABLE-A and CABLE-B are independent routes.
+        def family(name: str) -> str | None:
+            if "cable-a" in name or "cable a" in name:
+                return "a"
+            if "cable-b" in name or "cable b" in name:
+                return "b"
+            if "vb-audio virtual cable" in name:
+                return "default"
+            return None
+
+        if family(input_name) is not None and family(input_name) == family(output_name):
+            raise ValueError("Meeting input and translated output use the same virtual cable. Choose a separate return cable.")
+        if input_name == output_name.replace("input", "output"):
             raise ValueError("The incoming route is the same cable used as the meeting microphone.")
-        if "vb-audio virtual cable" in meeting.name.lower() and "vb-audio virtual cable" in cable.name.lower():
-            raise ValueError("This laptop has one cable. Capture the meeting app or install a second independent cable.")
 
 
 class MicrophoneCapture:
