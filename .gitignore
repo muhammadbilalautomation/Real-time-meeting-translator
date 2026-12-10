@@ -7,3 +7,8 @@ obj/
 .env.*
 *.log
 *.bundle
+desktop/build/
+desktop/release/
+desktop/*.spec
+desktop/assets/app-icon.png
+desktop/assets/app-icon.ico

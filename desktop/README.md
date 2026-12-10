@@ -8,6 +8,14 @@ Run `Open-Desktop.cmd` from this folder. It creates `venv`, installs `requiremen
 
 For the return route, choose the actual meeting application in **Meeting audio capture**. On Windows this uses process loopback so the app's own Urdu playback is excluded. For Chrome, audio from other Chrome tabs may also be captured; close tabs that make sound during a meeting. If your meeting app is absent, open it and press **Refresh devices**. A second, independent cable input can also be used if installed. Never select the same `CABLE Output` that the meeting uses as its microphone for incoming meeting audio: it is the recording side of the outgoing cable and causes feedback.
 
+The app detects whether the meeting process is running, whether it captures non-silent audio, and whether translated audio reaches the outbound cable. It cannot inspect or change the microphone selected inside a separate running Meet, Zoom, or Teams window, nor can it prove what a remote participant hears. Use **Send cable test tone** and listen on a second device. With the meeting speaker set to headphones, its original English may remain audible alongside the Urdu translation. Fully isolated Urdu-only playback requires a separate return audio route and a real meeting test.
+
 Start a test meeting with a second device. The app shows both source and translated text. A provider's live preview can still delay, omit, or repeat words or change the translated voice. The status shows connected streams, but only a remote participant can confirm what they actually hear. Microsoft Teams, Zoom, and Google Meet must use the selected cable as their microphone; the app does not change their settings automatically.
 
 For diagnostics, run `venv\Scripts\python.exe check_audio.py` to check the four local routes, `check_connections.py` to open both cloud sessions, `check_translation.py` to send synthesized test phrases, and `check_gui.py` to exercise the complete Start path. The audio and GUI checks use the device names on Bilal's current laptop and may need adapting on another PC.
+
+## Windows application package
+
+Run `Build-Windows.ps1`, then `Install-Desktop.ps1`. The first script makes an original multi-size Windows icon and a one-folder executable; the second places the complete app in `Desktop\Real Time Meeting Translator` and points the desktop shortcut at the executable. The source remains in the GitHub repository. PyInstaller and Pillow are build-only dependencies.
+
+The connection design follows each meeting application's documented microphone/speaker selection and Windows process loopback capture. It does not embed a Zoom or Meet SDK. Google has announced that the [Meet Media API will be turned down on 15 January 2027](https://developers.google.com/workspace/meet/release-notes); [Zoom RTMS](https://developers.zoom.us/docs/rtms/meetings/media/) supplies incoming meeting media but is not an audio-injection path for the existing desktop meeting client.

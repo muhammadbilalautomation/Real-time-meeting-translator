@@ -2,9 +2,13 @@
 
 import queue
 import threading
+import sys
+import time
+from pathlib import Path
 from tkinter import messagebox
 
 import customtkinter as ctk
+import numpy as np
 
 from audio_handler import (AudioSink, MeetingCapture, MicrophoneCapture,
                            meeting_applications, sound_devices, validate_routes)
@@ -26,6 +30,9 @@ class TranslatorApp(ctk.CTk):
     def __init__(self):
         super().__init__()
         self.title("Real Time Meeting Translator")
+        icon = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "app-icon.ico"
+        if icon.is_file():
+            self.iconbitmap(str(icon))
         self.geometry("1130x820")
         self.minsize(860, 670)
         self.configure(fg_color=BG)
@@ -43,6 +50,8 @@ class TranslatorApp(ctk.CTk):
         self.mic_muted = False
         self.client_muted = False
         self.channel_state = {"out": "Disconnected", "in": "Disconnected"}
+        self.meeting_heard = False
+        self.cable_sent = False
         self._build()
         self.after(80, self._drain_events)
         self.protocol("WM_DELETE_WINDOW", self._close)
@@ -125,6 +134,12 @@ class TranslatorApp(ctk.CTk):
         self.out_status.pack(anchor="w", padx=24, pady=3)
         self.in_status = self._label(live, "English → Urdu     Disconnected", 12, MUTED)
         self.in_status.pack(anchor="w", padx=24, pady=3)
+        self.meeting_status = self._label(live, "Meeting app     Not selected", 12, MUTED)
+        self.meeting_status.pack(anchor="w", padx=24, pady=3)
+        self.cable_status = self._label(live, "Meeting mic     Select CABLE Output in your call", 12, "#F1C874")
+        self.cable_status.pack(anchor="w", padx=24, pady=3)
+        self._label(live, "The meeting app's own mic selection cannot be verified here.",
+                    11, MUTED).pack(anchor="w", padx=24, pady=(1, 3))
         self.start_button = ctk.CTkButton(live, text="Start live translation", height=52,
                                           fg_color="#39C8A4", hover_color="#2BA687",
                                           text_color="#06171B", font=ctk.CTkFont(size=16, weight="bold"),
@@ -136,6 +151,10 @@ class TranslatorApp(ctk.CTk):
         self.client_button = ctk.CTkButton(live, text="◉  Mute client audio", height=40,
                                            fg_color="#25384E", command=lambda: self._mute("in"))
         self.client_button.pack(fill="x", padx=24, pady=5)
+        ctk.CTkButton(live, text="Send cable test tone", height=37,
+                      fg_color="#25384E", command=self._test_cable).pack(fill="x", padx=24, pady=(16, 5))
+        ctk.CTkButton(live, text="Meet / Zoom / Teams setup guide", height=37,
+                      fg_color="#25384E", command=self._show_setup).pack(fill="x", padx=24, pady=5)
         self._label(live, "In Meet / Zoom / Teams: select CABLE Output as your microphone. Keep your real headphones as the meeting speaker.",
                     12, MUTED).pack(anchor="w", padx=24, pady=(18, 12))
 
@@ -215,6 +234,8 @@ class TranslatorApp(ctk.CTk):
             mic, cable, meeting, headphones = [self._selected(k) for k in
                                                 ("mic", "cable", "meeting", "headphones")]
             validate_routes(mic, cable, meeting, headphones)
+            self.meeting_heard = False
+            self.cable_sent = False
             self.english_sink = AudioSink(cable, lambda: self.events.put(("lag", "out")))
             self.urdu_sink = AudioSink(headphones, lambda: self.events.put(("lag", "in")))
             self.english_sink.start()
@@ -226,13 +247,15 @@ class TranslatorApp(ctk.CTk):
             self.translator.start()
             self.mic_capture = MicrophoneCapture(mic, lambda pcm: self.translator.offer_audio("out", pcm))
             self.meeting_capture = MeetingCapture(
-                meeting, lambda pcm: self.translator.offer_audio("in", pcm),
+                meeting, self._capture_meeting,
                 lambda error: self.events.put(("error", error)))
             self.mic_capture.start()
             self.meeting_capture.start()
             self.translator.set_muted("out", self.mic_muted)
             self.translator.set_muted("in", self.client_muted)
             self.running = True
+            self.meeting_status.configure(text=f"Meeting app     {meeting.name} · listening",
+                                          text_color="#F1C874")
             self.start_button.configure(text="Stop translation", fg_color="#D76C76",
                                         hover_color="#B95762", text_color="white")
             self.global_status.configure(text="●  Connecting both directions…", text_color="#F1C874")
@@ -244,6 +267,74 @@ class TranslatorApp(ctk.CTk):
         sink = self.english_sink if direction == "out" else self.urdu_sink
         if sink:
             sink.push_pcm(pcm)
+            if direction == "out" and not self.cable_sent and any(pcm):
+                self.cable_sent = True
+                self.events.put(("cable_audio",))
+
+    def _capture_meeting(self, pcm):
+        if self.translator:
+            self.translator.offer_audio("in", pcm)
+        if not self.meeting_heard and any(pcm):
+            self.meeting_heard = True
+            self.events.put(("meeting_audio",))
+
+    def _test_cable(self):
+        try:
+            device = self._selected("cable")
+            if "cable" not in device.name.lower():
+                raise ValueError("Choose CABLE Input for English to meeting first.")
+        except Exception as exc:
+            messagebox.showerror("Cable test", str(exc))
+            return
+
+        def play():
+            temporary = None
+            try:
+                sink = self.english_sink
+                if sink is None:
+                    temporary = AudioSink(device, lambda: None)
+                    temporary.start()
+                    sink = temporary
+                samples = np.arange(9600, dtype=np.float32)
+                envelope = np.sin(np.pi * samples / 9600) ** 2
+                tone = (np.sin(2 * np.pi * 523.25 * samples / 24000) * envelope * 0.12 * 32767)
+                sink.push_pcm(tone.astype("<i2").tobytes())
+                time.sleep(0.7)
+                self.events.put(("test_tone",))
+            except Exception as exc:
+                self.events.put(("error", f"Cable test failed: {exc}"))
+            finally:
+                if temporary:
+                    temporary.stop()
+
+        threading.Thread(target=play, daemon=True).start()
+
+    def _show_setup(self):
+        dialog = ctk.CTkToplevel(self)
+        dialog.title("Connect a meeting")
+        dialog.geometry("570x435")
+        dialog.resizable(False, False)
+        dialog.configure(fg_color=BG)
+        dialog.transient(self)
+        self._label(dialog, "Connect your meeting audio", 21, TEXT, "bold").pack(
+            anchor="w", padx=25, pady=(24, 5))
+        ctk.CTkLabel(dialog, text="The meeting app must use CABLE Output as its microphone. This desktop app cannot change another app's selected microphone automatically.",
+                     wraplength=515, justify="left", text_color=MUTED,
+                     font=ctk.CTkFont(size=12)).pack(anchor="w", padx=25, pady=(0, 14))
+        tabs = ctk.CTkTabview(dialog, fg_color=CARD)
+        tabs.pack(fill="both", expand=True, padx=23, pady=(0, 15))
+        guides = {
+            "Google Meet": "1. Open or join your meeting in Chrome.\n2. In Meet Audio settings: Microphone = CABLE Output.\n3. Speaker = your physical headphones.\n4. In this app: Client meeting audio = chrome.exe.\n5. Start translation and test with a phone or a second participant. Original English may also play in your headphones.",
+            "Zoom": "1. Open Zoom and join Computer Audio.\n2. In Zoom Audio settings: Microphone = CABLE Output.\n3. Speaker = your physical headphones.\n4. In this app: Client meeting audio = Zoom.exe.\n5. Start translation and test with a second participant. Original English may also play in your headphones.",
+            "Teams": "1. Open Teams and join your call.\n2. In Teams device settings: Microphone = CABLE Output.\n3. Speaker = your physical headphones.\n4. In this app: Client meeting audio = ms-teams.exe.\n5. Start translation and test with a second participant. Original English may also play in your headphones.",
+        }
+        for name, guide in guides.items():
+            tab = tabs.add(name)
+            ctk.CTkLabel(tab, text=guide, wraplength=485, justify="left", anchor="nw",
+                         text_color=TEXT, font=ctk.CTkFont(size=13)).pack(
+                             fill="both", expand=True, padx=17, pady=18)
+        ctk.CTkButton(dialog, text="Done", command=dialog.destroy, height=35,
+                      fg_color="#226B64", hover_color="#2B897F").pack(pady=(0, 16))
 
     def _mute(self, direction):
         if direction == "out":
@@ -270,8 +361,14 @@ class TranslatorApp(ctk.CTk):
                 except Exception:
                     pass
         self.channel_state = {"out": "Disconnected", "in": "Disconnected"}
+        self.meeting_heard = False
+        self.cable_sent = False
+        if not self.winfo_exists():
+            return
         self.out_status.configure(text="Urdu → English     Disconnected", text_color=MUTED)
         self.in_status.configure(text="English → Urdu     Disconnected", text_color=MUTED)
+        self.meeting_status.configure(text="Meeting app     Not connected", text_color=MUTED)
+        self.cable_status.configure(text="Meeting mic     Select CABLE Output in your call", text_color="#F1C874")
         self.global_status.configure(text="●  Not connected", text_color=MUTED)
         self.start_button.configure(text="Start live translation", fg_color="#39C8A4",
                                     hover_color="#2BA687", text_color="#06171B")
@@ -285,6 +382,8 @@ class TranslatorApp(ctk.CTk):
         box.configure(state="disabled")
 
     def _drain_events(self):
+        if not self.winfo_exists():
+            return
         try:
             while True:
                 event = self.events.get_nowait()
@@ -302,9 +401,15 @@ class TranslatorApp(ctk.CTk):
                                    and "vb-audio virtual cable" not in d.name.lower()]
                     self._set_options("meeting", self.apps + safe_inputs,
                                       lambda d: "chrome" in d.name.lower())
-                    self._set_options("headphones", self.outputs,
+                    physical_outputs = [d for d in self.outputs if "cable" not in d.name.lower()]
+                    self._set_options("headphones", physical_outputs,
                                       lambda d: any(x in d.name.lower() for x in ("airpods", "headphones", "headset")))
                     self.global_status.configure(text="●  Devices found · ready to connect", text_color=MUTED)
+                    chosen = self.routes.get(self.selectors["meeting"].get())
+                    self.meeting_status.configure(
+                        text=f"Meeting app     {chosen.name} available" if chosen else
+                             "Meeting app     Open Meet / Zoom / Teams and refresh",
+                        text_color=TEAL if chosen else "#F1C874")
                 elif kind == "status" and self.running:
                     _, direction, state = event
                     if direction in self.channel_state:
@@ -322,6 +427,14 @@ class TranslatorApp(ctk.CTk):
                     self._append_text(*event[1:])
                 elif kind == "lag" and self.running:
                     self.global_status.configure(text="●  Audio delay cleared", text_color="#F1C874")
+                elif kind == "meeting_audio" and self.running:
+                    self.meeting_status.configure(text="Meeting app     Audio detected", text_color=TEAL)
+                elif kind == "cable_audio" and self.running:
+                    self.cable_status.configure(text="Cable     Translated audio sent · check meeting mic",
+                                                text_color=TEAL)
+                elif kind == "test_tone":
+                    self.cable_status.configure(text="Cable     Test tone sent · check your phone / client",
+                                                text_color=TEAL)
                 elif kind == "error":
                     self._stop()
                     messagebox.showerror("Audio or connection error", event[1])
