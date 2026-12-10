@@ -21,10 +21,12 @@ try:
         time.sleep(0.1)
     print("routes:", {name: item.get() for name, item in app.selectors.items()}, flush=True)
     app._start()
-    for _ in range(100):
+    for _ in range(300):
         if not app.winfo_exists():
             raise RuntimeError("The desktop window closed during the live check")
         app.update()
+        if all(state == "Connected" for state in app.channel_state.values()):
+            break
         time.sleep(0.1)
     print("running:", app.running, "channels:", app.channel_state, flush=True)
 finally:

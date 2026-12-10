@@ -13,7 +13,9 @@ import numpy as np
 from audio_handler import (AudioSink, MeetingCapture, MicrophoneCapture,
                            meeting_applications, sound_devices, validate_routes)
 from gemini_translator import LiveTranslator, MODEL
+from gemini_connection import verify_connection
 from key_store import load_key, save_key
+from localization import STRINGS, load_language, save_language
 
 
 ctk.set_appearance_mode("dark")
@@ -29,13 +31,17 @@ TEAL = "#63E3C3"
 class TranslatorApp(ctk.CTk):
     def __init__(self):
         super().__init__()
-        self.title("Real Time Meeting Translator")
+        self.language = load_language()
+        self.title("Real Time Meeting Translator" if self.language == "en" else
+                   "ریئل ٹائم میٹنگ ٹرانسلیٹر")
         icon = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "assets" / "app-icon.ico"
         if icon.is_file():
             self.iconbitmap(str(icon))
         self.geometry("1130x820")
         self.minsize(860, 670)
         self.configure(fg_color=BG)
+        self.localized = []
+        self.status_keys = {}
         self.events = queue.Queue()
         self.inputs = []
         self.outputs = []
@@ -58,14 +64,55 @@ class TranslatorApp(ctk.CTk):
         self.refresh_devices()
         try:
             if load_key():
-                self.key_status.configure(text="Saved securely for this Windows user", text_color=TEAL)
+                self._status(self.key_status, "key_saved", color=TEAL)
         except Exception:
-            self.key_status.configure(text="Saved key could not be opened", text_color="#FFAB99")
+            self._status(self.key_status, "key_unreadable", color="#FFAB99")
 
-    def _label(self, parent, text, size=13, color=TEXT, weight="normal"):
-        return ctk.CTkLabel(parent, text=text, text_color=color,
+    def _t(self, key, **values):
+        return STRINGS[self.language][key].format(**values)
+
+    def _localize(self, widget, key, **values):
+        self.localized.append((widget, key, values))
+        widget.configure(text=self._t(key, **values))
+        return widget
+
+    def _status(self, widget, key, color=None, **values):
+        self.status_keys[widget] = (key, values)
+        options = {"text": self._t(key, **values)}
+        if color:
+            options["text_color"] = color
+        widget.configure(**options)
+
+    def _change_language(self, choice):
+        self.language = "ur" if choice == "اردو" else "en"
+        save_language(self.language)
+        self.title("Real Time Meeting Translator" if self.language == "en" else
+                   "ریئل ٹائم میٹنگ ٹرانسلیٹر")
+        for widget, key, values in self.localized:
+            if widget.winfo_exists():
+                widget.configure(text=self._t(key, **values))
+        for widget, (key, values) in self.status_keys.items():
+            if widget.winfo_exists():
+                widget.configure(text=self._t(key, **values))
+        self.key_entry.configure(placeholder_text=self._t("key_placeholder"))
+        self._refresh_channel_labels()
+        self.start_button.configure(text=self._t("stop" if self.running else "start"))
+        self.mic_button.configure(text=self._t("unmute_mic" if self.mic_muted else "mute_mic"))
+        self.client_button.configure(text=self._t("unmute_client" if self.client_muted else "mute_client"))
+        if not self.running:
+            for selector in self.selectors.values():
+                if selector.get() in ("Searching…", "تلاش جاری ہے…"):
+                    selector.set(self._t("searching"))
+                elif selector.get() in ("No device found", "کوئی آلہ نہیں ملا"):
+                    selector.set(self._t("no_device"))
+
+    def _label(self, parent, text, size=13, color=TEXT, weight="normal", key=None):
+        widget = ctk.CTkLabel(parent, text=self._t(key) if key else text, text_color=color,
                             font=ctk.CTkFont(family="Segoe UI", size=size, weight=weight),
                             anchor="w")
+        if key:
+            self.localized.append((widget, key, {}))
+        return widget
 
     def _card(self, parent):
         return ctk.CTkFrame(parent, fg_color=CARD, corner_radius=18,
@@ -79,32 +126,42 @@ class TranslatorApp(ctk.CTk):
 
         header = ctk.CTkFrame(page, fg_color="transparent")
         header.grid(row=0, column=0, columnspan=2, sticky="ew", padx=34, pady=(24, 15))
-        self._label(header, "◉  REAL TIME MEETING TRANSLATOR", 23, TEXT, "bold").pack(anchor="w")
-        self._label(header, "Urdu ↔ English  ·  Private desktop interpreter  ·  Zoom, Meet & Teams", 13, MUTED).pack(anchor="w", pady=(5, 0))
+        top = ctk.CTkFrame(header, fg_color="transparent")
+        top.pack(fill="x")
+        self._label(top, "◉  REAL TIME MEETING TRANSLATOR", 23, TEXT, "bold").pack(side="left")
+        language_box = ctk.CTkFrame(top, fg_color="transparent")
+        language_box.pack(side="right")
+        self._label(language_box, "", 12, MUTED, key="language").pack(side="left", padx=(0, 9))
+        self.language_menu = ctk.CTkOptionMenu(
+            language_box, values=["English", "اردو"], width=105,
+            command=self._change_language, fg_color="#203248", button_color="#314A63")
+        self.language_menu.pack(side="left")
+        self.language_menu.set("اردو" if self.language == "ur" else "English")
+        self._label(header, "", 13, MUTED, key="subtitle").pack(anchor="w", pady=(5, 0))
 
         setup = self._card(page)
         setup.grid(row=1, column=0, sticky="nsew", padx=(34, 10), pady=8)
         setup.grid_columnconfigure(0, weight=1)
         setup.grid_columnconfigure(1, weight=1)
-        self._label(setup, "Audio routes", 20, TEXT, "bold").grid(row=0, column=0, sticky="w", padx=24, pady=(22, 2))
-        ctk.CTkButton(setup, text="↻  Refresh devices", command=self.refresh_devices,
+        self._label(setup, "", 20, TEXT, "bold", key="audio_routes").grid(row=0, column=0, sticky="w", padx=24, pady=(22, 2))
+        self._localize(ctk.CTkButton(setup, text="", command=self.refresh_devices,
                       fg_color="#22374A", hover_color="#304B60", width=150,
-                      height=34).grid(row=0, column=1, sticky="e", padx=24, pady=(22, 2))
-        self._label(setup, "Choose the four separate paths before joining a call.", 12, MUTED).grid(
+                      height=34), "refresh").grid(row=0, column=1, sticky="e", padx=24, pady=(22, 2))
+        self._label(setup, "", 12, MUTED, key="routes_hint").grid(
             row=1, column=0, columnspan=2, sticky="w", padx=24, pady=(0, 12))
         specs = [
-            ("mic", "01  My physical microphone", "Speak Urdu here", 2, 0),
-            ("cable", "02  English to meeting", "Choose CABLE Input; meeting mic = CABLE Output", 2, 1),
-            ("meeting", "03  Client meeting audio", "Choose the meeting app or a separate capture device", 4, 0),
-            ("headphones", "04  Urdu to my headphones", "Choose physical headphones", 4, 1),
+            ("mic", "mic_title", "mic_hint", 2, 0),
+            ("cable", "cable_title", "cable_hint", 2, 1),
+            ("meeting", "meeting_title", "meeting_hint", 4, 0),
+            ("headphones", "headphones_title", "headphones_hint", 4, 1),
         ]
         self.selectors = {}
-        for key, title, hint, row, column in specs:
+        for key, title_key, hint_key, row, column in specs:
             box = ctk.CTkFrame(setup, fg_color="transparent")
             box.grid(row=row, column=column, sticky="ew", padx=(24, 12) if column == 0 else (12, 24), pady=(8, 10))
-            self._label(box, title, 13, TEXT, "bold").pack(anchor="w")
-            self._label(box, hint, 11, MUTED).pack(anchor="w", pady=(0, 5))
-            selector = ctk.CTkOptionMenu(box, values=["Searching…"], dynamic_resizing=False,
+            self._label(box, "", 13, TEXT, "bold", key=title_key).pack(anchor="w")
+            self._label(box, "", 11, MUTED, key=hint_key).pack(anchor="w", pady=(0, 5))
+            selector = ctk.CTkOptionMenu(box, values=[self._t("searching")], dynamic_resizing=False,
                                          fg_color="#203248", button_color="#314A63",
                                          button_hover_color="#3B5B78", height=40,
                                          font=ctk.CTkFont(family="Segoe UI", size=12))
@@ -114,59 +171,67 @@ class TranslatorApp(ctk.CTk):
         auth = self._card(page)
         auth.grid(row=2, column=0, sticky="ew", padx=(34, 10), pady=8)
         auth.grid_columnconfigure(0, weight=1)
-        self._label(auth, "Gemini connection", 17, TEXT, "bold").grid(row=0, column=0, sticky="w", padx=24, pady=(18, 4))
-        self._label(auth, f"Live model: {MODEL}", 11, MUTED).grid(row=1, column=0, sticky="w", padx=24)
-        self.key_entry = ctk.CTkEntry(auth, placeholder_text="Paste Gemini API key to save it on this PC",
+        self._label(auth, "", 17, TEXT, "bold", key="gemini").grid(row=0, column=0, sticky="w", padx=24, pady=(18, 4))
+        self._localize(self._label(auth, "", 11, MUTED), "model", model=MODEL).grid(row=1, column=0, sticky="w", padx=24)
+        self.key_entry = ctk.CTkEntry(auth, placeholder_text=self._t("key_placeholder"),
                                       show="•", height=38, fg_color="#0C1725", border_color=LINE)
         self.key_entry.grid(row=2, column=0, sticky="ew", padx=(24, 8), pady=(12, 5))
-        ctk.CTkButton(auth, text="Save key", width=100, height=38, command=self._save_key,
-                      fg_color="#226B64", hover_color="#2B897F").grid(
+        self._localize(ctk.CTkButton(auth, text="", width=120, height=38, command=self._save_key,
+                      fg_color="#226B64", hover_color="#2B897F"), "save_key").grid(
                           row=2, column=1, padx=(0, 24), pady=(12, 5))
-        self.key_status = self._label(auth, "Key stays on this Windows account", 11, MUTED)
-        self.key_status.grid(row=3, column=0, columnspan=2, sticky="w", padx=24, pady=(0, 17))
+        self.test_key_button = self._localize(ctk.CTkButton(
+            auth, text="", command=self._test_gemini, height=34,
+            fg_color="#22374A", hover_color="#304B60"), "test_gemini")
+        self.test_key_button.grid(row=3, column=0, columnspan=2, sticky="ew", padx=24, pady=(4, 7))
+        self.key_status = self._label(auth, "", 11, MUTED)
+        self._status(self.key_status, "key_intro")
+        self.key_status.grid(row=4, column=0, columnspan=2, sticky="w", padx=24, pady=(0, 17))
 
         live = self._card(page)
         live.grid(row=1, column=1, rowspan=2, sticky="nsew", padx=(10, 34), pady=8)
-        self._label(live, "Live session", 20, TEXT, "bold").pack(anchor="w", padx=24, pady=(22, 4))
-        self.global_status = self._label(live, "●  Not connected", 14, MUTED, "bold")
+        self._label(live, "", 20, TEXT, "bold", key="live_session").pack(anchor="w", padx=24, pady=(22, 4))
+        self.global_status = self._label(live, "", 14, MUTED, "bold")
+        self._status(self.global_status, "not_connected")
         self.global_status.pack(anchor="w", padx=24, pady=(0, 15))
-        self.out_status = self._label(live, "Urdu → English     Disconnected", 12, MUTED)
+        self.out_status = self._label(live, "", 12, MUTED)
+        self._status(self.out_status, "out_state", state=self._t("disconnected"))
         self.out_status.pack(anchor="w", padx=24, pady=3)
-        self.in_status = self._label(live, "English → Urdu     Disconnected", 12, MUTED)
+        self.in_status = self._label(live, "", 12, MUTED)
+        self._status(self.in_status, "in_state", state=self._t("disconnected"))
         self.in_status.pack(anchor="w", padx=24, pady=3)
-        self.meeting_status = self._label(live, "Meeting app     Not selected", 12, MUTED)
+        self.meeting_status = self._label(live, "", 12, MUTED)
+        self._status(self.meeting_status, "meeting_not_selected")
         self.meeting_status.pack(anchor="w", padx=24, pady=3)
-        self.cable_status = self._label(live, "Meeting mic     Select CABLE Output in your call", 12, "#F1C874")
+        self.cable_status = self._label(live, "", 12, "#F1C874")
+        self._status(self.cable_status, "cable_select")
         self.cable_status.pack(anchor="w", padx=24, pady=3)
-        self._label(live, "The meeting app's own mic selection cannot be verified here.",
-                    11, MUTED).pack(anchor="w", padx=24, pady=(1, 3))
-        self.start_button = ctk.CTkButton(live, text="Start live translation", height=52,
+        self._label(live, "", 11, MUTED, key="mic_unverified").pack(anchor="w", padx=24, pady=(1, 3))
+        self.start_button = ctk.CTkButton(live, text=self._t("start"), height=52,
                                           fg_color="#39C8A4", hover_color="#2BA687",
                                           text_color="#06171B", font=ctk.CTkFont(size=16, weight="bold"),
                                           command=self._toggle)
         self.start_button.pack(fill="x", padx=24, pady=(23, 11))
-        self.mic_button = ctk.CTkButton(live, text="🎙  Mute my mic", height=40,
+        self.mic_button = ctk.CTkButton(live, text=self._t("mute_mic"), height=40,
                                         fg_color="#25384E", command=lambda: self._mute("out"))
         self.mic_button.pack(fill="x", padx=24, pady=5)
-        self.client_button = ctk.CTkButton(live, text="◉  Mute client audio", height=40,
+        self.client_button = ctk.CTkButton(live, text=self._t("mute_client"), height=40,
                                            fg_color="#25384E", command=lambda: self._mute("in"))
         self.client_button.pack(fill="x", padx=24, pady=5)
-        ctk.CTkButton(live, text="Send cable test tone", height=37,
-                      fg_color="#25384E", command=self._test_cable).pack(fill="x", padx=24, pady=(16, 5))
-        ctk.CTkButton(live, text="Meet / Zoom / Teams setup guide", height=37,
-                      fg_color="#25384E", command=self._show_setup).pack(fill="x", padx=24, pady=5)
-        self._label(live, "In Meet / Zoom / Teams: select CABLE Output as your microphone. Keep your real headphones as the meeting speaker.",
-                    12, MUTED).pack(anchor="w", padx=24, pady=(18, 12))
+        self._localize(ctk.CTkButton(live, text="", height=37,
+                      fg_color="#25384E", command=self._test_cable), "test_tone").pack(fill="x", padx=24, pady=(16, 5))
+        self._localize(ctk.CTkButton(live, text="", height=37,
+                      fg_color="#25384E", command=self._show_setup), "setup_guide").pack(fill="x", padx=24, pady=5)
+        self._label(live, "", 12, MUTED, key="call_hint").pack(anchor="w", padx=24, pady=(18, 12))
 
         transcript = self._card(page)
         transcript.grid(row=3, column=0, columnspan=2, sticky="nsew", padx=34, pady=(10, 24))
         transcript.grid_columnconfigure(0, weight=1)
         transcript.grid_columnconfigure(1, weight=1)
-        self._label(transcript, "Live subtitles", 19, TEXT, "bold").grid(
+        self._label(transcript, "", 19, TEXT, "bold", key="subtitles").grid(
             row=0, column=0, columnspan=2, sticky="w", padx=24, pady=(18, 4))
-        self._label(transcript, "You speak  ·  Urdu → English", 13, TEAL, "bold").grid(
+        self._label(transcript, "", 13, TEAL, "bold", key="you_speak").grid(
             row=1, column=0, sticky="w", padx=24, pady=(10, 5))
-        self._label(transcript, "Client speaks  ·  English → Urdu", 13, "#B9A6FF", "bold").grid(
+        self._label(transcript, "", 13, "#B9A6FF", "bold", key="client_speaks").grid(
             row=1, column=1, sticky="w", padx=24, pady=(10, 5))
         self.out_text = ctk.CTkTextbox(transcript, height=160, fg_color="#0B1726", border_color=LINE,
                                        border_width=1, wrap="word", font=ctk.CTkFont(size=13))
@@ -180,7 +245,7 @@ class TranslatorApp(ctk.CTk):
     def refresh_devices(self):
         if self.running:
             return
-        self.global_status.configure(text="●  Searching for audio devices…", text_color=MUTED)
+        self._status(self.global_status, "devices_search", color=MUTED)
 
         def discover():
             try:
@@ -198,7 +263,7 @@ class TranslatorApp(ctk.CTk):
     def _set_options(self, key, devices, preferred):
         selector = self.selectors[key]
         old = self.routes.get(selector.get())
-        values = [device.label for device in devices] or ["No device found"]
+        values = [device.label for device in devices] or [self._t("no_device")]
         selector.configure(values=values)
         self.routes.update({device.label: device for device in devices})
         chosen = next((d for d in devices if old and d.route == old.route), None)
@@ -210,14 +275,34 @@ class TranslatorApp(ctk.CTk):
         try:
             save_key(self.key_entry.get())
             self.key_entry.delete(0, "end")
-            self.key_status.configure(text="Saved securely for this Windows user", text_color=TEAL)
+            self._status(self.key_status, "key_saved", color=TEAL)
+            self._test_gemini()
         except Exception as exc:
-            messagebox.showerror("API key", str(exc))
+            messagebox.showerror(self._t("api_key_title"), str(exc))
+
+    def _test_gemini(self):
+        if self.running or self.test_key_button.cget("state") == "disabled":
+            return
+        try:
+            key = load_key()
+            if not key:
+                raise ValueError(self._t("key_first"))
+        except Exception as exc:
+            messagebox.showerror(self._t("api_key_title"), str(exc))
+            return
+        self.test_key_button.configure(state="disabled")
+        self.start_button.configure(state="disabled")
+        self._status(self.key_status, "key_testing", color="#F1C874")
+
+        def check():
+            self.events.put(("key_test", verify_connection(key)))
+
+        threading.Thread(target=check, daemon=True).start()
 
     def _selected(self, key):
         item = self.routes.get(self.selectors[key].get())
         if not item:
-            raise ValueError(f"Choose a device for {key}.")
+            raise ValueError(self._t("device_first", name=self._t(key + "_title")))
         return item
 
     def _toggle(self):
@@ -230,7 +315,7 @@ class TranslatorApp(ctk.CTk):
         try:
             key = load_key()
             if not key:
-                raise ValueError("Save your Gemini API key first.")
+                raise ValueError(self._t("key_first"))
             mic, cable, meeting, headphones = [self._selected(k) for k in
                                                 ("mic", "cable", "meeting", "headphones")]
             validate_routes(mic, cable, meeting, headphones)
@@ -254,14 +339,14 @@ class TranslatorApp(ctk.CTk):
             self.translator.set_muted("out", self.mic_muted)
             self.translator.set_muted("in", self.client_muted)
             self.running = True
-            self.meeting_status.configure(text=f"Meeting app     {meeting.name} · listening",
-                                          text_color="#F1C874")
-            self.start_button.configure(text="Stop translation", fg_color="#D76C76",
+            self.test_key_button.configure(state="disabled")
+            self._status(self.meeting_status, "meeting_listening", color="#F1C874", name=meeting.name)
+            self.start_button.configure(text=self._t("stop"), fg_color="#D76C76",
                                         hover_color="#B95762", text_color="white")
-            self.global_status.configure(text="●  Connecting both directions…", text_color="#F1C874")
+            self._status(self.global_status, "both_connecting", color="#F1C874")
         except Exception as exc:
             self._stop()
-            messagebox.showerror("Cannot start translation", str(exc))
+            messagebox.showerror(self._t("cannot_start"), str(exc))
 
     def _play_audio(self, direction, pcm):
         sink = self.english_sink if direction == "out" else self.urdu_sink
@@ -282,9 +367,9 @@ class TranslatorApp(ctk.CTk):
         try:
             device = self._selected("cable")
             if "cable" not in device.name.lower():
-                raise ValueError("Choose CABLE Input for English to meeting first.")
+                raise ValueError(self._t("cable_first"))
         except Exception as exc:
-            messagebox.showerror("Cable test", str(exc))
+            messagebox.showerror(self._t("cable_test_title"), str(exc))
             return
 
         def play():
@@ -311,41 +396,41 @@ class TranslatorApp(ctk.CTk):
 
     def _show_setup(self):
         dialog = ctk.CTkToplevel(self)
-        dialog.title("Connect a meeting")
+        dialog.title(self._t("setup_title"))
         dialog.geometry("570x435")
         dialog.resizable(False, False)
         dialog.configure(fg_color=BG)
         dialog.transient(self)
-        self._label(dialog, "Connect your meeting audio", 21, TEXT, "bold").pack(
+        self._label(dialog, "", 21, TEXT, "bold", key="setup_heading").pack(
             anchor="w", padx=25, pady=(24, 5))
-        ctk.CTkLabel(dialog, text="The meeting app must use CABLE Output as its microphone. This desktop app cannot change another app's selected microphone automatically.",
+        self._localize(ctk.CTkLabel(dialog, text="",
                      wraplength=515, justify="left", text_color=MUTED,
-                     font=ctk.CTkFont(size=12)).pack(anchor="w", padx=25, pady=(0, 14))
+                     font=ctk.CTkFont(size=12)), "setup_intro").pack(anchor="w", padx=25, pady=(0, 14))
         tabs = ctk.CTkTabview(dialog, fg_color=CARD)
         tabs.pack(fill="both", expand=True, padx=23, pady=(0, 15))
         guides = {
-            "Google Meet": "1. Open or join your meeting in Chrome.\n2. In Meet Audio settings: Microphone = CABLE Output.\n3. Speaker = your physical headphones.\n4. In this app: Client meeting audio = chrome.exe.\n5. Start translation and test with a phone or a second participant. Original English may also play in your headphones.",
-            "Zoom": "1. Open Zoom and join Computer Audio.\n2. In Zoom Audio settings: Microphone = CABLE Output.\n3. Speaker = your physical headphones.\n4. In this app: Client meeting audio = Zoom.exe.\n5. Start translation and test with a second participant. Original English may also play in your headphones.",
-            "Teams": "1. Open Teams and join your call.\n2. In Teams device settings: Microphone = CABLE Output.\n3. Speaker = your physical headphones.\n4. In this app: Client meeting audio = ms-teams.exe.\n5. Start translation and test with a second participant. Original English may also play in your headphones.",
+            "Google Meet": "meet_steps",
+            "Zoom": "zoom_steps",
+            "Teams": "teams_steps",
         }
-        for name, guide in guides.items():
+        for name, guide_key in guides.items():
             tab = tabs.add(name)
-            ctk.CTkLabel(tab, text=guide, wraplength=485, justify="left", anchor="nw",
-                         text_color=TEXT, font=ctk.CTkFont(size=13)).pack(
+            self._localize(ctk.CTkLabel(tab, text="", wraplength=485, justify="left", anchor="nw",
+                         text_color=TEXT, font=ctk.CTkFont(size=13)), guide_key).pack(
                              fill="both", expand=True, padx=17, pady=18)
-        ctk.CTkButton(dialog, text="Done", command=dialog.destroy, height=35,
-                      fg_color="#226B64", hover_color="#2B897F").pack(pady=(0, 16))
+        self._localize(ctk.CTkButton(dialog, text="", command=dialog.destroy, height=35,
+                      fg_color="#226B64", hover_color="#2B897F"), "done").pack(pady=(0, 16))
 
     def _mute(self, direction):
         if direction == "out":
             self.mic_muted = not self.mic_muted
             muted = self.mic_muted
-            self.mic_button.configure(text="🎙  Unmute my mic" if muted else "🎙  Mute my mic",
+            self.mic_button.configure(text=self._t("unmute_mic" if muted else "mute_mic"),
                                       fg_color="#834750" if muted else "#25384E")
         else:
             self.client_muted = not self.client_muted
             muted = self.client_muted
-            self.client_button.configure(text="◉  Unmute client audio" if muted else "◉  Mute client audio",
+            self.client_button.configure(text=self._t("unmute_client" if muted else "mute_client"),
                                          fg_color="#834750" if muted else "#25384E")
         if self.translator:
             self.translator.set_muted(direction, muted)
@@ -365,17 +450,27 @@ class TranslatorApp(ctk.CTk):
         self.cable_sent = False
         if not self.winfo_exists():
             return
-        self.out_status.configure(text="Urdu → English     Disconnected", text_color=MUTED)
-        self.in_status.configure(text="English → Urdu     Disconnected", text_color=MUTED)
-        self.meeting_status.configure(text="Meeting app     Not connected", text_color=MUTED)
-        self.cable_status.configure(text="Meeting mic     Select CABLE Output in your call", text_color="#F1C874")
-        self.global_status.configure(text="●  Not connected", text_color=MUTED)
-        self.start_button.configure(text="Start live translation", fg_color="#39C8A4",
+        self.test_key_button.configure(state="normal")
+        self.start_button.configure(state="normal")
+        self._refresh_channel_labels()
+        self._status(self.meeting_status, "meeting_not_connected", color=MUTED)
+        self._status(self.cable_status, "cable_select", color="#F1C874")
+        self._status(self.global_status, "not_connected", color=MUTED)
+        self.start_button.configure(text=self._t("start"), fg_color="#39C8A4",
                                     hover_color="#2BA687", text_color="#06171B")
+
+    def _refresh_channel_labels(self):
+        for direction, widget, label in (("out", self.out_status, "out_state"),
+                                         ("in", self.in_status, "in_state")):
+            state = self.channel_state[direction]
+            state_key = "reconnecting" if state.startswith("Reconnecting") else state.lower()
+            self._status(widget, label,
+                         color=TEAL if state == "Connected" else MUTED if state == "Disconnected" else "#F1C874",
+                         state=self._t(state_key))
 
     def _append_text(self, direction, role, content):
         box = self.out_text if direction == "out" else self.in_text
-        marker = "Heard" if role == "source" else "Translation"
+        marker = self._t("heard" if role == "source" else "translation")
         box.configure(state="normal")
         box.insert("end", f"{marker}: {content}\n")
         box.see("end")
@@ -404,40 +499,42 @@ class TranslatorApp(ctk.CTk):
                     physical_outputs = [d for d in self.outputs if "cable" not in d.name.lower()]
                     self._set_options("headphones", physical_outputs,
                                       lambda d: any(x in d.name.lower() for x in ("airpods", "headphones", "headset")))
-                    self.global_status.configure(text="●  Devices found · ready to connect", text_color=MUTED)
+                    self._status(self.global_status, "devices_ready", color=MUTED)
                     chosen = self.routes.get(self.selectors["meeting"].get())
-                    self.meeting_status.configure(
-                        text=f"Meeting app     {chosen.name} available" if chosen else
-                             "Meeting app     Open Meet / Zoom / Teams and refresh",
-                        text_color=TEAL if chosen else "#F1C874")
+                    if chosen:
+                        self._status(self.meeting_status, "meeting_available", color=TEAL, name=chosen.name)
+                    else:
+                        self._status(self.meeting_status, "meeting_open", color="#F1C874")
                 elif kind == "status" and self.running:
                     _, direction, state = event
                     if direction in self.channel_state:
                         self.channel_state[direction] = state
-                    target = self.out_status if direction == "out" else self.in_status
-                    prefix = "Urdu → English" if direction == "out" else "English → Urdu"
-                    if direction in self.channel_state:
-                        target.configure(text=f"{prefix}     {state}",
-                                         text_color=TEAL if state == "Connected" else "#F1C874")
+                        self._refresh_channel_labels()
                     if all(s == "Connected" for s in self.channel_state.values()):
-                        self.global_status.configure(text="●  Both translation routes connected", text_color=TEAL)
+                        self._status(self.global_status, "both_connected", color=TEAL)
+                        self._status(self.key_status, "key_connected", color=TEAL)
                     else:
-                        self.global_status.configure(text="●  Waiting for both routes", text_color="#F1C874")
+                        self._status(self.global_status, "both_waiting", color="#F1C874")
                 elif kind == "text" and self.running:
                     self._append_text(*event[1:])
                 elif kind == "lag" and self.running:
-                    self.global_status.configure(text="●  Audio delay cleared", text_color="#F1C874")
+                    self._status(self.global_status, "delay_cleared", color="#F1C874")
                 elif kind == "meeting_audio" and self.running:
-                    self.meeting_status.configure(text="Meeting app     Audio detected", text_color=TEAL)
+                    self._status(self.meeting_status, "meeting_audio", color=TEAL)
                 elif kind == "cable_audio" and self.running:
-                    self.cable_status.configure(text="Cable     Translated audio sent · check meeting mic",
-                                                text_color=TEAL)
+                    self._status(self.cable_status, "cable_sent", color=TEAL)
                 elif kind == "test_tone":
-                    self.cable_status.configure(text="Cable     Test tone sent · check your phone / client",
-                                                text_color=TEAL)
+                    self._status(self.cable_status, "cable_tone", color=TEAL)
+                elif kind == "key_test":
+                    self.test_key_button.configure(state="normal")
+                    self.start_button.configure(state="normal")
+                    result = event[1]
+                    name = "key_connected" if result == "connected" else (
+                        "key_invalid" if result == "invalid" else "key_failed")
+                    self._status(self.key_status, name, color=TEAL if result == "connected" else "#FFAB99")
                 elif kind == "error":
                     self._stop()
-                    messagebox.showerror("Audio or connection error", event[1])
+                    messagebox.showerror(self._t("audio_error"), event[1])
         except queue.Empty:
             pass
         self.after(80, self._drain_events)

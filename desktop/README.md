@@ -2,6 +2,8 @@
 
 Windows desktop studio with two independent Gemini Live Translate sessions. Your physical microphone is translated to English and played to the virtual cable. Audio from a meeting application or a separate return device is translated to Urdu and played in your headphones. The key is protected with Windows DPAPI in the existing `%LOCALAPPDATA%\Relay\gemini.dpapi` file. No key is committed to source control.
 
+The interface starts in English. Use **Interface language** at the upper right to switch to Urdu; the choice is saved for the next launch. The Gemini panel has a **Test Gemini connection** button and shows a verified connection when both live routes connect. A verified connection confirms that the live translation service accepted the key, but audio starts only after **Start live translation** and valid device selection.
+
 ## Run
 
 Run `Open-Desktop.cmd` from this folder. It creates `venv`, installs `requirements.txt`, and opens the desktop window. The first launch needs internet access. Select the four routes, then set the meeting microphone to `CABLE Output (VB-Audio Virtual Cable)` and the meeting speaker to your real headphones. The desktop app plays English into `CABLE Input (VB-Audio Virtual Cable)`.
