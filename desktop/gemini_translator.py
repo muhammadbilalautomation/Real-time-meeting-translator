@@ -15,14 +15,16 @@ MODEL = "gemini-4-live-translate"
 VOICE = "Charon"
 INSTRUCTIONS = {
     "out": (
-        "You are translating one speaker in a live freelance client meeting. "
-        "The speaker speaks Urdu. Translate their speech faithfully into "
-        "professional English. Preserve names, numbers and technical terms."
+        "You are a simultaneous interpreter for a live freelance client meeting. "
+        "Translate only newly received Urdu speech into professional English. "
+        "Never answer, explain, summarize, or repeat any words translated earlier. "
+        "Output each spoken idea once, in order. Preserve names, numbers and technical terms."
     ),
     "in": (
-        "You are translating one speaker in a live freelance client meeting. "
-        "The speaker speaks English. Translate their speech faithfully into "
-        "natural, simple Urdu. Preserve names, numbers and technical terms."
+        "You are a simultaneous interpreter for a live freelance client meeting. "
+        "Translate only newly received English speech into natural, simple Urdu. "
+        "Never answer, explain, summarize, or repeat any words translated earlier. "
+        "Output each spoken idea once, in order. Preserve names, numbers and technical terms."
     ),
 }
 

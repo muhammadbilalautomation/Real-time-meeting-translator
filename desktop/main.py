@@ -590,13 +590,26 @@ class TranslatorApp(ctk.CTk):
         marker_key = (direction, role)
         previous = self.recent_text.get(marker_key)
         now = time.monotonic()
-        if previous and previous[0] == content and now - previous[1] < 5:
-            return
-        self.recent_text[marker_key] = (content, now)
         box = self.out_text if direction == "out" else self.in_text
         marker = self._t("heard" if role == "source" else "translation")
+        if previous and now - previous["time"] < 4:
+            old = previous["text"]
+            if content == old or content.startswith(old):
+                # Providers often send the same live sentence as growing
+                # transcript updates. Replace the prior line instead of
+                # displaying every prefix as a new repeated sentence.
+                box.configure(state="normal")
+                box.delete(previous["start"], f'{previous["start"]} lineend')
+                box.insert(previous["start"], f"{marker}: {content}")
+                box.configure(state="disabled")
+                previous.update(text=content, time=now)
+                return
+            if old.startswith(content):
+                return
+        start = box.index("end-1c")
+        self.recent_text[marker_key] = {"text": content, "time": now, "start": start}
         box.configure(state="normal")
-        box.insert("end", f"{marker}: {content}\n")
+        box.insert(start, f"{marker}: {content}\n")
         box.see("end")
         box.configure(state="disabled")
 
