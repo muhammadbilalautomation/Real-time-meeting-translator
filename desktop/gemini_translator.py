@@ -82,7 +82,6 @@ class LiveTranslator:
             return
         if queue.full():
             queue.get_nowait()  # Drop stale input instead of translating seconds late.
-            self.on_status(direction, "Audio backlog skipped")
         queue.put_nowait(pcm)
 
     def set_muted(self, direction: str, muted: bool) -> None:

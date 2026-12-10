@@ -1,0 +1,27 @@
+"""Optional short integration check of the actual Start button path."""
+
+import sys
+import time
+
+import main
+
+
+sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
+main.messagebox.showerror = lambda title, detail: print(f"ERROR {title}: {detail}", flush=True)
+
+app = main.TranslatorApp()
+try:
+    for _ in range(100):
+        app.update()
+        if all(app.routes.get(menu.get()) for menu in app.selectors.values()):
+            break
+        time.sleep(0.1)
+    print("routes:", {name: item.get() for name, item in app.selectors.items()}, flush=True)
+    app._start()
+    for _ in range(100):
+        app.update()
+        time.sleep(0.1)
+    print("running:", app.running, "channels:", app.channel_state, flush=True)
+finally:
+    app._stop()
+    app.destroy()

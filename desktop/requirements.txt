@@ -4,3 +4,4 @@ sounddevice>=0.5.2,<0.6
 numpy>=2,<3
 soxr>=1,<2
 capture-system-or-process-audio>=1.3,<2
+psutil>=7,<8

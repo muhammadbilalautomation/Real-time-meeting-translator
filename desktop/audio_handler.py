@@ -7,6 +7,7 @@ from typing import Callable
 
 import capture_system_or_process_audio as cspa
 import numpy as np
+import psutil
 import sounddevice as sd
 import soxr
 
@@ -47,19 +48,44 @@ def sound_devices() -> tuple[list[DeviceRef], list[DeviceRef]]:
 
 
 def meeting_applications() -> list[DeviceRef]:
-    catalog = cspa.discover(active_only=False)
     results: list[DeviceRef] = []
     seen: set[int] = set()
-    for target in catalog.applications:
-        pid = target.pid
-        name = target.name or "Application"
-        if not pid or pid in seen:
+    try:
+        catalog = cspa.discover(active_only=False)
+        for target in catalog.applications:
+            pid = target.pid
+            name = target.name or "Application"
+            if not pid or pid in seen:
+                continue
+            if not any(word in name.lower() for word in ("chrome", "zoom", "teams", "edge")):
+                continue
+            seen.add(pid)
+            results.append(DeviceRef(f"app:{pid}", f"{name} · meeting app (PID {pid})",
+                                     name, INPUT_RATE, 1))
+    except Exception:
+        pass
+    # The capture catalog can omit a silent browser before a meeting starts.
+    # Include its root process so the user can set up routes in advance.
+    for process in psutil.process_iter(["pid", "name", "ppid", "cmdline"]):
+        try:
+            info = process.info
+            name = info["name"] or ""
+            lower = name.lower()
+            if not any(word in lower for word in ("chrome.exe", "msedge.exe", "zoom.exe", "teams.exe", "ms-teams.exe")):
+                continue
+            args = info["cmdline"] or []
+            if any(arg.startswith("--type=") for arg in args):
+                continue
+            parent = process.parent()
+            if parent and (parent.name() or "").lower() == lower:
+                continue
+            pid = info["pid"]
+            if pid not in seen:
+                seen.add(pid)
+                results.append(DeviceRef(f"app:{pid}", f"{name} · meeting app (PID {pid})",
+                                         name, INPUT_RATE, 1))
+        except (psutil.Error, OSError):
             continue
-        if not any(word in name.lower() for word in ("chrome", "zoom", "teams", "edge")):
-            continue
-        seen.add(pid)
-        results.append(DeviceRef(f"app:{pid}", f"{name} · meeting app (PID {pid})",
-                                 name, INPUT_RATE, 1))
     return results
 
 

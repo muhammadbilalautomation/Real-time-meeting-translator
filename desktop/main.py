@@ -296,7 +296,11 @@ class TranslatorApp(ctk.CTk):
                                       lambda d: "microphone" in d.name.lower() and "cable" not in d.name.lower())
                     self._set_options("cable", self.outputs,
                                       lambda d: "cable input" in d.name.lower())
-                    self._set_options("meeting", self.apps + self.inputs,
+                    selected_mic = self.routes.get(self.selectors["mic"].get())
+                    safe_inputs = [d for d in self.inputs if
+                                   (not selected_mic or d.route != selected_mic.route)
+                                   and "vb-audio virtual cable" not in d.name.lower()]
+                    self._set_options("meeting", self.apps + safe_inputs,
                                       lambda d: "chrome" in d.name.lower())
                     self._set_options("headphones", self.outputs,
                                       lambda d: any(x in d.name.lower() for x in ("airpods", "headphones", "headset")))
