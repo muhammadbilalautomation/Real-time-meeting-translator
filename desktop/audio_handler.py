@@ -34,7 +34,11 @@ def sound_devices() -> tuple[list[DeviceRef], list[DeviceRef]]:
     wasapi_available = any("WASAPI" in api["name"].upper() for api in apis)
     for index, item in enumerate(all_devices):
         api_name = apis[item["hostapi"]]["name"]
-        if wasapi_available and "WASAPI" not in api_name.upper():
+        # VB-Audio Point's virtual endpoints may be exposed only by WDM-KS.
+        lower_name = item["name"].lower()
+        point_cable = "vb-audio point" in lower_name
+        bluetooth_headphones = any(token in lower_name for token in ("airpads pro", "airpods pro"))
+        if wasapi_available and "WASAPI" not in api_name.upper() and not (point_cable or bluetooth_headphones):
             continue
         label = f"{item['name']} · {api_name}"
         rate = int(round(item["default_samplerate"]))

@@ -633,8 +633,11 @@ class TranslatorApp(ctk.CTk):
                                    and "vb-audio virtual cable" not in d.name.lower()]
                     # A/B are independent return cables; the base CABLE Output
                     # is already used as the meeting microphone.
-                    self._set_options("meeting", self.apps + safe_inputs,
-                                      lambda d: "chrome" in d.name.lower())
+                    point_inputs = [d for d in safe_inputs if "cable output (vb-audio point)" in d.name.lower()]
+                    other_inputs = [d for d in safe_inputs if d not in point_inputs]
+                    self._set_options("meeting", point_inputs + self.apps + other_inputs,
+                                      lambda d: "cable output (vb-audio point)" in d.name.lower()
+                                      or "chrome" in d.name.lower())
                     physical_outputs = [d for d in self.outputs if "cable" not in d.name.lower()]
                     self._set_options("headphones", physical_outputs,
                                       lambda d: any(x in d.name.lower() for x in ("airpods", "headphones", "headset")))
